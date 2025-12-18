@@ -47,3 +47,6 @@ yarn-error.log*
 .git
 .gitignore
 README.md
+
+# CI/CD cloned repos
+devops-cloud-run
