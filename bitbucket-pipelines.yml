@@ -14,7 +14,7 @@ pipelines:
             script:
               # Set required environment variables
               - export APP_NAME=ar-beaver-com
-              - export APP_CODE_PATH=${BITBUCKET_CLONE_DIR}/nextapp
+              - export APP_CODE_PATH=${BITBUCKET_CLONE_DIR}
 
               # Clone devops repository
               - git clone git@bitbucket.org:sloanahrens/devops-cloud-run.git devops-cloud-run
