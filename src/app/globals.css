@@ -1,26 +1,49 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fafaf8;
+  --foreground: #1a1a1a;
+
+  /* Arkansas Beaver Committee Colors - earthy, nature-inspired */
+  --forest-green: #708954;
+  --forest-green-dark: #5a7043;
+  --teal: #51796F;
+  --deep-blue: #1C577C;
+  --golden: #F7CE5B;
+  --golden-dark: #e5b833;
+  --cream: #f5f3eb;
+  --bark-brown: #5c4a3d;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-forest: var(--forest-green);
+  --color-forest-dark: var(--forest-green-dark);
+  --color-teal: var(--teal);
+  --color-deep-blue: var(--deep-blue);
+  --color-golden: var(--golden);
+  --color-golden-dark: var(--golden-dark);
+  --color-cream: var(--cream);
+  --color-bark: var(--bark-brown);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+}
+
+/* Smooth scrolling */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Focus styles for accessibility */
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--forest-green);
+  outline-offset: 2px;
 }
