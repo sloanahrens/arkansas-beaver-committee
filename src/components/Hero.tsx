@@ -16,7 +16,7 @@ export default function Hero() {
       <div className="relative mx-auto max-w-7xl px-4 py-24 sm:px-6 sm:py-32 lg:px-8">
         <div className="max-w-3xl">
           <h1 className="text-4xl font-bold tracking-tight sm:text-5xl lg:text-6xl">
-            Restoring Arkansas&apos;s Waterways with Nature&apos;s Engineers
+            Restoring Arkansas Waterways with Nature&apos;s Engineers
           </h1>
           <p className="mt-6 text-xl text-white/90 leading-relaxed">
             Beavers are keystone species that create vital wetland habitats, improve water quality,

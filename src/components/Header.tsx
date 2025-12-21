@@ -25,6 +25,7 @@ export default function Header() {
             <div>
               <span className="text-xl font-bold tracking-tight">Arkansas Beaver Committee</span>
               <p className="text-xs text-white/80">Restoring Arkansas Ecosystems</p>
+              <a href="tel:479-601-5801" className="text-xs text-white/80 hover:text-white">479-601-5801</a>
             </div>
           </Link>
 
