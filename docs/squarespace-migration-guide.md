@@ -4,6 +4,8 @@ A step-by-step guide to recreate the Arkansas Beaver Committee website in Square
 
 **Time estimate:** 4-6 hours (can be done over multiple sessions)
 
+> **Looking for the short version?** See [squarespace-cheat-sheet.md](squarespace-cheat-sheet.md) for a printable quick reference.
+
 ---
 
 ## Table of Contents
