@@ -17,7 +17,7 @@ No test framework is currently configured.
 
 **Stack**: Next.js 16, React 19, TypeScript, Tailwind CSS v4
 
-**Deployment**: Docker multi-stage build → GCP Cloud Run via Bitbucket Pipelines
+**Deployment**: Docker multi-stage build; deployment is done only by the human through the devops system
 
 ### Directory Structure
 
@@ -61,13 +61,9 @@ Two endpoints exist for container health checks:
 - `/api/health` - API route, returns JSON `{ status: "healthy", timestamp }`
 - `/health` - Alternative route (same response)
 
-## CI/CD
+## Deployment
 
-Bitbucket Pipelines deploys to GCP Cloud Run:
-- **Default pipeline**: Builds Docker image, pushes to Artifact Registry, deploys to Cloud Run
-- **Custom `branch-cleanup`**: Destroys resources when branches are deleted
-
-The app name is `ar-beaver-com`. Branch-based deployments create isolated Cloud Run services.
+Deployment is done only by the human through the devops system (see the `devops` rig's `docs/design.md`). There is no deploy pipeline in this repository.
 
 ## Docker Build
 
