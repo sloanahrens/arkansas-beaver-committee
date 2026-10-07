@@ -13,7 +13,9 @@ dist
 # Testing
 coverage
 .nyc_output
+tests
 __tests__
+vitest.config.ts
 jest.config.js
 jest.setup.js
 

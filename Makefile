@@ -20,9 +20,8 @@ typecheck:
 
 check: lint typecheck
 
-# Placeholder until the first test bead lands; it must exit 0.
 test:
-	@echo "no tests yet"
+	npm test
 
 presubmit: check
 
