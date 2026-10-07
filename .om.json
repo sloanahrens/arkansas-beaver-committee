@@ -1,0 +1,37 @@
+{
+  "threshold": 0.6,
+  "depth": "standard",
+  "timeout": 300,
+  "rubric": [
+    {
+      "name": "content-integrity",
+      "weight": 3,
+      "guidance": "This is the public site of a real organisation (the Arkansas Beaver Committee). Invented facts, names, dates, phone numbers, addresses, statistics, donation links or claims about what the organisation does are major findings. Existing content must not be altered unless the bead says so. A UI element that implies it works when it does not (for example the contact form, which only logs to the console) is a finding."
+    },
+    {
+      "name": "deploy-contract",
+      "weight": 2,
+      "guidance": "The container contract the deploy system depends on must hold: a root Dockerfile, the server listens on $PORT (8080), /api/health returns 200 with a JSON body, standalone output stays enabled, and no secret or environment-specific value is baked into the image or the repo. NEXT_PUBLIC_APP_URL is public build-time config. Flag any change that breaks the contract without an explicit bead requirement."
+    },
+    {
+      "name": "tests",
+      "weight": 2,
+      "guidance": "Tests must run without network or a browser. A change to routing, health endpoints or shared components without a test that would catch the regression is incomplete. Do not accept a test edited to pass."
+    },
+    {
+      "name": "accessibility",
+      "weight": 1,
+      "guidance": "Pages must keep working semantics: headings in order, labelled form fields and buttons, alt text on meaningful images, sufficient colour contrast against the brand palette, keyboard-reachable navigation including the mobile menu."
+    },
+    {
+      "name": "dependency-hygiene",
+      "weight": 1,
+      "guidance": "package.json and package-lock.json changes must be explained: which package, why, and whether it is a major bump. next stays on the 16.x line unless a bead says otherwise."
+    },
+    {
+      "name": "no-credentials",
+      "weight": 2,
+      "guidance": "No secret, key, token or credential in the repo, tests or logs, and no code path that needs a cloud credential to build or pass its gate."
+    }
+  ]
+}
