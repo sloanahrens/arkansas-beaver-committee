@@ -34,19 +34,6 @@ const (
 	// nothing here can be mistaken for a deployed site.
 	serviceURI = "https://" + serviceName + ".invalid/"
 
-	// imageDigest is the value a release pins in the stack before the preview
-	// (scripts/release/lib.sh, set_digest_config). The registry path is the one
-	// build_push.sh derives for this app; the digest itself is a placeholder,
-	// because the real one does not exist until a release builds a tag. What is
-	// asserted is that the pinned value reaches the container.
-	imageDigest = "us-central1-docker.pkg.dev/gt-abc-m4xq/apps/abc@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-	// runtimeAccount is the runtime service account bootstrap creates for this
-	// app from its manifest. appdeploy.Run requires the service to run as
-	// exactly this account, which is why the Spec's Name has to be the
-	// manifest's app name and not anything else.
-	runtimeAccount = "runtime-abc@gt-abc-m4xq.iam.gserviceaccount.com"
-
 	// The container contract the deploy system depends on: the server listens
 	// on 8080, it answers on /api/health, and a release health-checks that path
 	// after it deploys.
@@ -66,21 +53,79 @@ const (
 	maxProgramLines = 15
 )
 
+// The deployment's GCP project id, and the two identities that hang off it.
+//
+// gcpProject is read out of the stack file the program itself reads `project`
+// from (mustStackProject), not written here: Pulumi.staging.yaml and
+// Pulumi.prod.yaml are the one place the id is written, so renaming the project
+// is an edit to those two files and to nothing in this test.
+var (
+	gcpProject = mustStackProject("Pulumi." + stack + ".yaml")
+
+	// imageDigest is the value a release pins in the stack before the preview
+	// (scripts/release/lib.sh, set_digest_config). The registry path is the one
+	// build_push.sh derives for this app; the digest itself is a placeholder,
+	// because the real one does not exist until a release builds a tag. What is
+	// asserted is that the pinned value reaches the container.
+	imageDigest = "us-central1-docker.pkg.dev/" + gcpProject + "/apps/" + appName +
+		"@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	// runtimeAccount is the runtime service account bootstrap creates for this
+	// app from its manifest. appdeploy.Run requires the service to run as
+	// exactly this account, which is why the Spec's Name has to be the
+	// manifest's app name and not anything else.
+	runtimeAccount = "runtime-" + appName + "@" + gcpProject + ".iam.gserviceaccount.com"
+)
+
+// mustStackProject reads the `abc:project` setting out of a Pulumi stack file:
+// the config the program itself reads `project` from, so the test and the
+// deployment cannot disagree about which project the site lives in.
+//
+// The stack files are Pulumi's flat `config:` maps of `key: value` lines and
+// this needs one key of one file, so it reads the file rather than taking on a
+// YAML dependency in a module otherwise pinned to the library it deploys with.
+// A read that fails, or a file that no longer declares the setting, panics:
+// every test that names a resource fails with it, which is the point.
+func mustStackProject(path string) string {
+	source, err := os.ReadFile(path)
+	if err != nil {
+		panic(fmt.Sprintf("read the stack config %s: %v", path, err))
+	}
+
+	key := pulumiProject + ":project:"
+	for _, line := range strings.Split(string(source), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		value, found := strings.CutPrefix(line, key)
+		if !found {
+			continue
+		}
+		if value = strings.Trim(strings.TrimSpace(value), "\"'"); value != "" {
+			return value
+		}
+		break
+	}
+
+	panic(fmt.Sprintf("the stack config %s declares no %s setting", path, key))
+}
+
 // stagingConfig is the staging stack's configuration: the values
-// Pulumi.staging.yaml holds, plus the digest a release pins. Building it from
-// the constants above keeps the test from drifting from what the stack files
-// declare.
+// Pulumi.staging.yaml holds, plus the digest a release pins. The project is
+// that file's (gcpProject); building the rest from the constants above keeps
+// the test from drifting from what the stack files declare.
 func stagingConfig() string {
 	return fmt.Sprintf(`{
 	"abc:name": %q,
 	"abc:env": %q,
-	"abc:project": "gt-abc-m4xq",
+	"abc:project": %q,
 	"abc:region": "us-central1",
 	"abc:imageDigest": %q,
 	"abc:port": %q,
 	"abc:healthPath": %q,
 	"abc:memory": %q
-}`, appName, stack, imageDigest, fmt.Sprint(port), healthPath, memory)
+}`, appName, stack, gcpProject, imageDigest, fmt.Sprint(port), healthPath, memory)
 }
 
 // createdResource is one registration the mock provider saw: what was created,
@@ -214,8 +259,8 @@ func assertServiceIdentity(t *testing.T, service createdResource) {
 	if got := stringProp(t, service.inputs["name"], "the service's name"); got != serviceName {
 		t.Errorf("the Cloud Run service is named %q, want %q", got, serviceName)
 	}
-	if got := stringProp(t, service.inputs["project"], "the service's project"); got != "gt-abc-m4xq" {
-		t.Errorf("the service is in project %q, want %q", got, "gt-abc-m4xq")
+	if got := stringProp(t, service.inputs["project"], "the service's project"); got != gcpProject {
+		t.Errorf("the service is in project %q, want %q", got, gcpProject)
 	}
 	if got := stringProp(t, service.inputs["location"], "the service's region"); got != "us-central1" {
 		t.Errorf("the service is in region %q, want %q", got, "us-central1")
