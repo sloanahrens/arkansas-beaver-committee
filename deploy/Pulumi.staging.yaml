@@ -1,0 +1,23 @@
+# The staging stack's settings: the deployment this site describes, minus the
+# one value a release supplies.
+#
+# A release pins `imageDigest` here before the preview (scripts/release/lib.sh,
+# set_digest_config), so the digest is deliberately absent: the image does not
+# exist until the release builds the tag, and a checked-in digest would be a
+# stale one nothing validates. Every other Spec field is this file's.
+#
+# The keys are namespaced by the Pulumi project name from Pulumi.yaml, the app
+# name in manifests/abc.yaml. Nothing here is a secret: env, project, region,
+# port, health path and memory are all public configuration, and the library
+# refuses an env var whose name looks like a secret (appdeploy.Spec.Validate).
+config:
+  # Spec.Name, the app in manifests/abc.yaml. It names the Cloud Run service
+  # <name>-<env> and the runtime service account bootstrap created, so it has
+  # to be the manifest's app, not the repository's name.
+  abc:name: abc
+  abc:env: staging
+  abc:project: gt-abc
+  abc:region: us-central1
+  abc:port: "8080"
+  abc:healthPath: /api/health
+  abc:memory: 512Mi
