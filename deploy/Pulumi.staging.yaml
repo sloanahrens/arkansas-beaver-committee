@@ -16,7 +16,7 @@ config:
   # to be the manifest's app, not the repository's name.
   abc:name: abc
   abc:env: staging
-  abc:project: gt-abc
+  abc:project: gt-abc-m4xq
   abc:region: us-central1
   abc:port: "8080"
   abc:healthPath: /api/health
