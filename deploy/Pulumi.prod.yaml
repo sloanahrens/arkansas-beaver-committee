@@ -8,7 +8,7 @@
 config:
   abc:name: abc
   abc:env: prod
-  abc:project: gt-abc
+  abc:project: gt-abc-m4xq
   abc:region: us-central1
   abc:port: "8080"
   abc:healthPath: /api/health

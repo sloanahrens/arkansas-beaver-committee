@@ -39,13 +39,13 @@ const (
 	// build_push.sh derives for this app; the digest itself is a placeholder,
 	// because the real one does not exist until a release builds a tag. What is
 	// asserted is that the pinned value reaches the container.
-	imageDigest = "us-central1-docker.pkg.dev/gt-abc/apps/abc@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	imageDigest = "us-central1-docker.pkg.dev/gt-abc-m4xq/apps/abc@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 	// runtimeAccount is the runtime service account bootstrap creates for this
 	// app from its manifest. appdeploy.Run requires the service to run as
 	// exactly this account, which is why the Spec's Name has to be the
 	// manifest's app name and not anything else.
-	runtimeAccount = "runtime-abc@gt-abc.iam.gserviceaccount.com"
+	runtimeAccount = "runtime-abc@gt-abc-m4xq.iam.gserviceaccount.com"
 
 	// The container contract the deploy system depends on: the server listens
 	// on 8080, it answers on /api/health, and a release health-checks that path
@@ -74,7 +74,7 @@ func stagingConfig() string {
 	return fmt.Sprintf(`{
 	"abc:name": %q,
 	"abc:env": %q,
-	"abc:project": "gt-abc",
+	"abc:project": "gt-abc-m4xq",
 	"abc:region": "us-central1",
 	"abc:imageDigest": %q,
 	"abc:port": %q,
@@ -214,8 +214,8 @@ func assertServiceIdentity(t *testing.T, service createdResource) {
 	if got := stringProp(t, service.inputs["name"], "the service's name"); got != serviceName {
 		t.Errorf("the Cloud Run service is named %q, want %q", got, serviceName)
 	}
-	if got := stringProp(t, service.inputs["project"], "the service's project"); got != "gt-abc" {
-		t.Errorf("the service is in project %q, want %q", got, "gt-abc")
+	if got := stringProp(t, service.inputs["project"], "the service's project"); got != "gt-abc-m4xq" {
+		t.Errorf("the service is in project %q, want %q", got, "gt-abc-m4xq")
 	}
 	if got := stringProp(t, service.inputs["location"], "the service's region"); got != "us-central1" {
 		t.Errorf("the service is in region %q, want %q", got, "us-central1")
