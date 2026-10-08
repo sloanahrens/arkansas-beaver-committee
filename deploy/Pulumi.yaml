@@ -1,0 +1,12 @@
+# The Pulumi project this program deploys the site into.
+#
+# The name is the app name in the devops manifest, manifests/abc.yaml, not the
+# repository name: the patrol addresses an app's stacks in its state bucket as
+# .pulumi/stacks/<app>/<env>.json (cmd/patrol's readState, and the note on the
+# manifest's app field), so a project named anything else would put this site's
+# state where the patrol does not look and fail the run on a stack it cannot
+# find. The stack files next to this one are Pulumi.<env>.yaml, one per
+# environment in that manifest.
+name: abc
+runtime: go
+description: The Arkansas Beaver Committee site (manifests/abc.yaml)

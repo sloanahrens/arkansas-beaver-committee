@@ -1,0 +1,15 @@
+# The prod stack's settings. Identical to Pulumi.staging.yaml except for the
+# environment: prod gets the digest staging proved (scripts/release/promote.sh
+# refuses a different one), so the two stacks describe the same deployment and
+# differ only in where it runs.
+#
+# `imageDigest` is absent for the same reason it is absent there: a release
+# pins it.
+config:
+  abc:name: abc
+  abc:env: prod
+  abc:project: gt-abc
+  abc:region: us-central1
+  abc:port: "8080"
+  abc:healthPath: /api/health
+  abc:memory: 512Mi
