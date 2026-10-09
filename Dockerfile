@@ -59,6 +59,13 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
+# The commit this image was built from, passed by the release scripts as
+# `--build-arg GIT_SHA=<commit>`. Declared here, in the runtime stage, so
+# /api/version can read it off the running revision; the empty default leaves
+# it unset for a plain local build, which changes nothing.
+ARG GIT_SHA=""
+ENV GIT_SHA=$GIT_SHA
+
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD node -e "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
