@@ -9,6 +9,8 @@ import GetHelpPage from "@/app/get-help/page";
 import HomePage from "@/app/page";
 import ResourcesPage from "@/app/resources/page";
 
+import { headingText } from "./support/html";
+
 // Each entry pairs a page's default export with the text of its main <h1>.
 // renderToStaticMarkup throws if a page does not render, so the assertion on
 // the heading also proves the page rendered at all.
@@ -39,26 +41,6 @@ describe("pages render", () => {
     const html = renderToStaticMarkup(<Page />);
 
     expect(html).toContain("<h1");
-    expect(headingLevelText(html, 1)).toContain(heading);
+    expect(headingText(html, 1)).toContain(heading);
   });
 });
-
-// Returns the text content of every heading at the given level, with entities
-// decoded enough to compare against the source string literals.
-function headingLevelText(html: string, level: number): string {
-  const matches = html.matchAll(
-    new RegExp(`<h${level}[^>]*>(.*?)</h${level}>`, "gs")
-  );
-  return [...matches].map((match) => decodeEntities(match[1])).join("\n");
-}
-
-function decodeEntities(text: string): string {
-  return text
-    .replace(/<[^>]+>/g, "")
-    .replace(/&#x27;|&apos;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ");
-}
