@@ -38,6 +38,11 @@ deployment is separate, because it needs one to check:
 make integration STAGING_URL=https://... EXPECT_SHA=<commit>
 ```
 
+The target installs the dependencies itself (`npm ci`) before it runs anything,
+because the workflow that calls it checks the repository out on a runner and
+has installed nothing. The check for a missing `STAGING_URL` runs before that
+install, so a mistyped command fails in a second rather than after `npm ci`.
+
 Both values come from the run's environment:
 
 | Variable | Meaning |
