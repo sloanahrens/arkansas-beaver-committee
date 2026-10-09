@@ -5,6 +5,8 @@
 #
 # `imageDigest` is absent for the same reason it is absent there: a release
 # pins it.
+secretsprovider: gcpkms://projects/gt-abc-m4xq/locations/us-central1/keyRings/pulumi/cryptoKeys/secrets
+encryptedkey: CiQAEhzh86fPQflgmutRy1pRR0UkbjKpJJjyZhhUgMMffVzqnx8SSQAffClyBCPaZ1DzZbKilyXt8xSDcoduUQGvMsj1kdDXIuZI60ron+xl/5WUATgACSDkp59VkpLeVX2IasreTMl/dRlGH2OHKTI=
 config:
   abc:name: abc
   abc:env: prod

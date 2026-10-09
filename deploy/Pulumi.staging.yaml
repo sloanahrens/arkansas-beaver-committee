@@ -10,6 +10,8 @@
 # name in manifests/abc.yaml. Nothing here is a secret: env, project, region,
 # port, health path and memory are all public configuration, and the library
 # refuses an env var whose name looks like a secret (appdeploy.Spec.Validate).
+secretsprovider: gcpkms://projects/gt-abc-m4xq/locations/us-central1/keyRings/pulumi/cryptoKeys/secrets
+encryptedkey: CiQAEhzh89v2SCiTG/fu88ytny9H4inEBCmbt72dKrCAdX4DUV4SSQAffClyI/0gdDAXovgA44DCi2yz8hpZR6F0nWYBBcEf60bAyIf1d3wNNbNIZV9f3kMiVL/kLsNTb1CaDd3EtCvFjiaSva7bL6Q=
 config:
   # Spec.Name, the app in manifests/abc.yaml. It names the Cloud Run service
   # <name>-<env> and the runtime service account bootstrap created, so it has
