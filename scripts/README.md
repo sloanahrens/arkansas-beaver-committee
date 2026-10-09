@@ -4,21 +4,26 @@
 
 `scripts/release/` is not written here. It is a verbatim copy of the devops
 repository's `scripts/release/` at commit
-`732cc7712ae1cf102dbc6b5ea51d45cc76c5c29d`, the same revision
-`fractals-nextjs` carries. The deploy system has no runner that clones the
-devops repository (its `docs/design.md`, section 5), so each app repository
-carries the release scripts it runs, and the copy and the `gt.local/devops`
-library the app compiles against are one revision.
+`aa96066286ec8c41ac8cf0ebfbe8005ec8a49456`. The deploy system has no runner that
+clones the devops repository (its `docs/design.md`, section 5), so each app
+repository carries the release scripts it runs, and the copy and the
+`gt.local/devops` library the app compiles against are one revision. The pin is
+per repository: this one moved to `aa96066` from the
+`732cc7712ae1cf102dbc6b5ea51d45cc76c5c29d` that `fractals-nextjs` carried when
+this copy was taken, which is an ancestor of it.
 
 Nothing in the copy is edited, so every file matches the source byte for byte
-and keeps the source's file mode — every script and fake is `100755`. Its
-`README.md` and script comments cite the devops repository's own paths
-(`docs/design.md`, `workflows/README.md`, `manifests/`, `cmd/patrol`); they
-describe the system the scripts are part of, not files that were meant to
-exist in this repository. Re-copy and re-check together when the pin moves:
+and keeps the source's file mode — every script is `100755`, and so is every
+fake the source ships executable. Its `README.md` and script comments cite the
+devops repository's own paths (`docs/design.md`, `workflows/README.md`,
+`manifests/`, `cmd/patrol`); they describe the system the scripts are part of,
+not files that were meant to exist in this repository. Re-copy and re-check
+together when the pin moves:
 
 ```sh
-diff -r scripts/release "$(go env GOMODCACHE)/gt.local/devops@<version>/scripts/release"
+git clone http://forgejo:3000/sloan/devops.git /tmp/devops-src
+git -C /tmp/devops-src checkout aa96066286ec8c41ac8cf0ebfbe8005ec8a49456
+diff -r scripts/release /tmp/devops-src/scripts/release
 ```
 
 ### What a release supplies
