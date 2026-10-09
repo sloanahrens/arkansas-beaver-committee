@@ -31,5 +31,5 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 
 ## Deployment
 
-Deployment is done only by the human through the devops system. There is no deploy pipeline in this repository.
+Deployment is done only by the human through the devops system. There is no deploy pipeline in this repository. What the repository carries is the parts the deploy runner reads: the release scripts under `scripts/release/`, a verbatim copy from the devops system whose provenance and wiring are described in `scripts/README.md`, and the Pulumi program under `deploy/`.
 
