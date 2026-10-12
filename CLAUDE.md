@@ -9,9 +9,10 @@ npm run dev      # Start development server with Turbopack (http://localhost:300
 npm run build    # Production build (outputs to .next/standalone for Docker)
 npm run start    # Start production server
 npm run lint     # ESLint checks
+npm test         # Unit tests (vitest run)
+npm run test:integration  # Deployed-service tier (vitest); driven by `make integration`
+make check       # Lint + typecheck
 ```
-
-No test framework is currently configured.
 
 ## Architecture
 
