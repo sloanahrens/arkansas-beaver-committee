@@ -21,19 +21,21 @@ import (
 // back to its app by.
 const (
 	pulumiProject = "abc"
-	stack         = "staging"
 	appName       = "abc"
+
+	// The two environments the site deploys to, one Pulumi stack each
+	// (Pulumi.<env>.yaml), and the one these tests run: staging, as
+	// Pulumi.staging.yaml configures it. Prod appears where the library treats
+	// the two differently -- the instance cap (TestProdKeepsTheDefaultInstanceCap).
+	staging = "staging"
+	prod    = "prod"
+	stack   = staging
 
 	serviceName = appName + "-" + stack
 
 	// The two resource types a deployment may create, as Pulumi names them.
 	serviceType   = "gcp:cloudrunv2/service:Service"
 	iamMemberType = "gcp:cloudrunv2/serviceIamMember:ServiceIamMember"
-
-	// serviceURI is the address the mock provider reports for a created
-	// service. The .invalid domain is reserved for exactly this (RFC 2606), so
-	// nothing here can be mistaken for a deployed site.
-	serviceURI = "https://" + serviceName + ".invalid/"
 
 	// The container contract the deploy system depends on: the server listens
 	// on 8080, it answers on /api/health, and a release health-checks that path
@@ -42,6 +44,14 @@ const (
 	port       = 8080
 
 	memory = "512Mi"
+
+	// The instance ceiling each environment is deployed with, and the two
+	// halves of the cost posture v0.1.2 fixes. Staging is capped at one
+	// instance: it redeploys on every landing, so a higher cap multiplies the
+	// cost of every one while it runs nothing. Prod keeps the default, because
+	// it takes one release at a time and its traffic is real.
+	stagingMaxScale = 1
+	prodMaxScale    = 3
 
 	// The labels every resource the library creates carries (appdeploy.Labels),
 	// two of them fixed and two from the Spec.
@@ -74,13 +84,8 @@ const (
 var (
 	gcpProject = mustStackProject("Pulumi." + stack + ".yaml")
 
-	// imageDigest is the value a release pins in the stack before the preview
-	// (scripts/release/lib.sh, set_digest_config). The registry path is the one
-	// build_push.sh derives for this app; the digest itself is a placeholder,
-	// because the real one does not exist until a release builds a tag. What is
-	// asserted is that the pinned value reaches the container.
-	imageDigest = "us-central1-docker.pkg.dev/" + gcpProject + "/apps/" + appName +
-		"@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	// imageDigest is the value a release pins in the staging stack.
+	imageDigest = imageDigestIn(gcpProject)
 
 	// runtimeAccount is the runtime service account bootstrap creates for this
 	// app from its manifest. appdeploy.Run requires the service to run as
@@ -123,19 +128,45 @@ func mustStackProject(path string) string {
 	panic(fmt.Sprintf("the stack config %s declares no %s setting", path, key))
 }
 
-// stagingConfig is the staging stack's configuration: the values
-// Pulumi.staging.yaml holds, plus the digest a release pins, plus whatever the
+// imageDigestIn is the value a release pins in the stack before the preview
+// (scripts/release/lib.sh, set_digest_config). The registry path is the one
+// build_push.sh derives for this app in project; the digest itself is a
+// placeholder, because the real one does not exist until a release builds a tag.
+// What is asserted is that the pinned value reaches the container.
+func imageDigestIn(project string) string {
+	return "us-central1-docker.pkg.dev/" + project + "/apps/" + appName +
+		"@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+
+// serviceNameIn is the Cloud Run service name in env: the `<name>-<env>`
+// internal/gcp.ServiceName builds, and the name the patrol traces a service back
+// to its app by.
+func serviceNameIn(env string) string {
+	return appName + "-" + env
+}
+
+// serviceURIIn is the address the mock provider reports for a created service in
+// env. The .invalid domain is reserved for exactly this (RFC 2606), so nothing
+// here can be mistaken for a deployed site.
+func serviceURIIn(env string) string {
+	return "https://" + serviceNameIn(env) + ".invalid/"
+}
+
+// stackConfig renders one environment's stack configuration: the values
+// Pulumi.<env>.yaml holds, plus the digest a release pins, plus whatever the
 // caller adds on top of them -- the deployedAt a release records, which the
 // repository's own stack files deliberately do not carry. The project is that
-// file's (gcpProject); building the rest from the constants above keeps the test
-// from drifting from what the stack files declare.
-func stagingConfig(extra map[string]string) string {
+// file's (mustStackProject); building the rest from the constants above keeps
+// the test from drifting from what the stack files declare, which is the same
+// deployment in both environments (Pulumi.prod.yaml).
+func stackConfig(env string, extra map[string]string) string {
+	project := mustStackProject("Pulumi." + env + ".yaml")
 	settings := map[string]string{
 		"abc:name":        appName,
-		"abc:env":         stack,
-		"abc:project":     gcpProject,
+		"abc:env":         env,
+		"abc:project":     project,
 		"abc:region":      "us-central1",
-		"abc:imageDigest": imageDigest,
+		"abc:imageDigest": imageDigestIn(project),
 		"abc:port":        fmt.Sprint(port),
 		"abc:healthPath":  healthPath,
 		"abc:memory":      memory,
@@ -169,6 +200,9 @@ type createdResource struct {
 // transforms"), and the deploy policy is one. The policy is exercised where it
 // lives, with a monitor that does run them (pkg/appdeploy/policy_test.go).
 type deployMonitor struct {
+	// uri is the address this provider reports for a created service: the one
+	// the environment it is standing in publishes on (serviceURIIn).
+	uri     string
 	created []createdResource
 }
 
@@ -178,7 +212,7 @@ func (m *deployMonitor) NewResource(args pulumi.MockResourceArgs) (string, resou
 		state[key] = value
 	}
 	if args.TypeToken == serviceType {
-		state[resource.PropertyKey("uri")] = resource.NewStringProperty(serviceURI)
+		state[resource.PropertyKey("uri")] = resource.NewStringProperty(m.uri)
 	}
 
 	m.created = append(m.created, createdResource{typeToken: args.TypeToken, name: args.Name, inputs: args.Inputs})
@@ -217,15 +251,15 @@ func (m *deployMonitor) types() []string {
 }
 
 // runProgram runs the program the way a release runs it -- its own body, under
-// the mock provider, with the staging stack's config and whatever the caller
-// adds on top of it -- and returns what the provider was asked to create, what
-// the program exported, and the error the program returned.
-func runProgram(t *testing.T, extra map[string]string) (*deployMonitor, map[string]pulumi.Input, error) {
+// the mock provider, with env's stack config and whatever the caller adds on top
+// of it -- and returns what the provider was asked to create, what the program
+// exported, and the error the program returned.
+func runProgram(t *testing.T, env string, extra map[string]string) (*deployMonitor, map[string]pulumi.Input, error) {
 	t.Helper()
 
-	t.Setenv(pulumi.EnvConfig, stagingConfig(extra))
+	t.Setenv(pulumi.EnvConfig, stackConfig(env, extra))
 
-	monitor := &deployMonitor{}
+	monitor := &deployMonitor{uri: serviceURIIn(env)}
 	var exports map[string]pulumi.Input
 	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
 		if err := program(ctx); err != nil {
@@ -233,16 +267,16 @@ func runProgram(t *testing.T, extra map[string]string) (*deployMonitor, map[stri
 		}
 		exports = ctx.GetCurrentExportMap()
 		return nil
-	}, pulumi.WithMocks(pulumiProject, stack, monitor))
+	}, pulumi.WithMocks(pulumiProject, env, monitor))
 	return monitor, exports, err
 }
 
-// deploy runs the program for the staging stack and fails the test if it fails,
-// for the tests whose subject is what a working deploy produces.
-func deploy(t *testing.T, extra map[string]string) (*deployMonitor, map[string]pulumi.Input) {
+// deploy runs the program for env and fails the test if it fails, for the tests
+// whose subject is what a working deploy produces.
+func deploy(t *testing.T, env string, extra map[string]string) (*deployMonitor, map[string]pulumi.Input) {
 	t.Helper()
 
-	monitor, exports, err := runProgram(t, extra)
+	monitor, exports, err := runProgram(t, env, extra)
 	if err != nil {
 		t.Fatalf("the program failed: %v", err)
 	}
@@ -254,7 +288,7 @@ func deploy(t *testing.T, extra map[string]string) (*deployMonitor, map[string]p
 // produces: the Cloud Run service the Spec describes, its public invoker
 // binding, and the URL the program exports for whoever deployed it.
 func TestProgramDeploysTheConfiguredSite(t *testing.T) {
-	monitor, exports := deploy(t, nil)
+	monitor, exports := deploy(t, staging, nil)
 
 	// The service and its invoker binding, nothing else. The engine creates the
 	// binding only after the service exists, so the order is not asserted.
@@ -290,11 +324,33 @@ func TestProgramDeploysTheConfiguredSite(t *testing.T) {
 	url.ApplyT(func(url string) string { urls <- url; return url })
 	select {
 	case got := <-urls:
-		if got != serviceURI {
-			t.Errorf("the exported url = %q, want the provider's URI %q", got, serviceURI)
+		if got != monitor.uri {
+			t.Errorf("the exported url = %q, want the provider's URI %q", got, monitor.uri)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the url the program exported never resolved")
+	}
+}
+
+// TestProdKeepsTheDefaultInstanceCap runs the same program against the prod
+// stack -- the same deployment, abc:env prod -- and asserts the library's staging
+// cap did not follow it into prod: prod keeps DefaultLimits' MaxScale of 3,
+// because it takes one release at a time and its traffic is real. The cap is
+// staging's alone, so a library change that applied it to every environment
+// fails here.
+func TestProdKeepsTheDefaultInstanceCap(t *testing.T) {
+	monitor, _ := deploy(t, prod, nil)
+
+	// This is the prod deployment and not a repeat of staging's: the service is
+	// named <app>-<env> for the environment the stack config names.
+	service := monitor.find(t, serviceType)
+	if got := stringProp(t, service.inputs["name"], "the service's name"); got != serviceNameIn(prod) {
+		t.Errorf("the service is named %q, want %q", got, serviceNameIn(prod))
+	}
+
+	scaling := objectProp(t, service.inputs["scaling"], "the service's scaling")
+	if got := numberProp(t, scaling["maxInstanceCount"], "maxInstanceCount"); got != prodMaxScale {
+		t.Errorf("the prod service's maxInstanceCount = %d, want the library's default %d", got, prodMaxScale)
 	}
 }
 
@@ -303,7 +359,7 @@ func TestProgramDeploysTheConfiguredSite(t *testing.T) {
 // -- and asserts the container is started with that time as DEPLOYED_AT, the
 // value the app reports as when this revision went live (src/lib/version.ts).
 func TestProgramPassesTheDeployedAtConfigToTheContainer(t *testing.T) {
-	monitor, _ := deploy(t, map[string]string{pulumiProject + ":" + deployedAtKey: testDeployedAt})
+	monitor, _ := deploy(t, staging, map[string]string{pulumiProject + ":" + deployedAtKey: testDeployedAt})
 
 	envs := containerEnvs(t, monitor.find(t, serviceType))
 	if got := envs["DEPLOYED_AT"]; got != testDeployedAt {
@@ -335,7 +391,7 @@ func TestBadDeployedAtFailsTheDeploy(t *testing.T) {
 	}
 	for _, bad := range values {
 		t.Run(bad.name, func(t *testing.T) {
-			monitor, _, err := runProgram(t, map[string]string{pulumiProject + ":" + deployedAtKey: bad.value})
+			monitor, _, err := runProgram(t, staging, map[string]string{pulumiProject + ":" + deployedAtKey: bad.value})
 			if err == nil {
 				t.Fatalf("the program accepted deployedAt %q, want a refusal", bad.value)
 			}
@@ -395,15 +451,17 @@ func assertServiceLabels(t *testing.T, service createdResource) {
 	}
 }
 
-// assertServiceLimits holds the service to the cost posture the library fixes:
-// a low instance ceiling, so a bug cannot scale a bill, and the concurrency
-// limit that comes with it.
+// assertServiceLimits holds the staging service to the cost posture the library
+// applies to it: the one-instance ceiling staging is capped at, so a landing
+// that redeploys it cannot multiply a bill, and the concurrency limit that comes
+// with the posture. Prod's ceiling is asserted in its own test, where the prod
+// deployment is.
 func assertServiceLimits(t *testing.T, service createdResource) {
 	t.Helper()
 
 	scaling := objectProp(t, service.inputs["scaling"], "the service's scaling")
-	if got := numberProp(t, scaling["maxInstanceCount"], "maxInstanceCount"); got != 3 {
-		t.Errorf("the service's maxInstanceCount = %d, want the default 3", got)
+	if got := numberProp(t, scaling["maxInstanceCount"], "maxInstanceCount"); got != stagingMaxScale {
+		t.Errorf("the staging service's maxInstanceCount = %d, want the library's staging cap %d", got, stagingMaxScale)
 	}
 	if got := numberProp(t, scaling["minInstanceCount"], "minInstanceCount"); got != 0 {
 		t.Errorf("the service's minInstanceCount = %d, want 0: the posture is scale-to-zero", got)
@@ -420,7 +478,8 @@ func assertServiceLimits(t *testing.T, service createdResource) {
 
 // assertContainer holds the container to the contract the deploy system relies
 // on: the digest the release pinned, the port the server listens on, the path
-// it answers the release's health check on, and the memory the Spec asks for.
+// it answers the release's health check on, the memory the Spec asks for, and
+// the billing mode that makes an idle instance cost nothing.
 func assertContainer(t *testing.T, service createdResource) {
 	t.Helper()
 
@@ -450,6 +509,9 @@ func assertContainer(t *testing.T, service createdResource) {
 	}
 
 	resources := objectProp(t, container["resources"], "the container's resources")
+	if got := boolProp(t, resources["cpuIdle"], "the container's cpuIdle"); !got {
+		t.Error("the container's resources leave cpuIdle false, want true: Cloud Run then bills an instance for its whole life, idle time included")
+	}
 	limits := stringMapProp(t, resources["limits"], "the container's limits")
 	if got := limits["memory"]; got != memory {
 		t.Errorf("the container's memory limit = %q, want %q", got, memory)
