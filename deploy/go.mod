@@ -14,7 +14,7 @@ go 1.27
 
 require (
 	github.com/pulumi/pulumi/sdk/v3 v3.268.0
-	gt.local/devops v0.1.0
+	gt.local/devops v0.1.2
 )
 
 require (
