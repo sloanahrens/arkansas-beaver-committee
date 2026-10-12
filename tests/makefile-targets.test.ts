@@ -122,3 +122,24 @@ describe("the gate", () => {
     expect(lines.join("\n")).not.toContain("integration-url-check");
   });
 });
+
+describe("the deploy-check target", () => {
+  it("runs the deploy module's own two commands", () => {
+    // The deploy program is a Go module of its own, and this target is the
+    // command a bead gated on it is verified with: what it plans has to be
+    // the module's own `go test` and `go vet`, in the module's own directory.
+    const lines = plan("deploy-check");
+
+    expect(lines).toContain("cd deploy && go test ./... && go vet ./...");
+  });
+
+  it("is not run by the gate", () => {
+    // `make gate` is Node-only and has to keep working where no Go toolchain
+    // is installed, so the module's checks stay out of it.
+    const lines = plan("gate").join("\n");
+
+    expect(lines).not.toContain("go test");
+    expect(lines).not.toContain("go vet");
+    expect(lines).not.toContain("deploy-check");
+  });
+});

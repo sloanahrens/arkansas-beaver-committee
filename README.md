@@ -62,3 +62,10 @@ runs in the gate.
 
 Deployment is done only by the human through the devops system. There is no deploy pipeline in this repository. What the repository carries is the parts the deploy runner reads: the release scripts under `scripts/release/`, a verbatim copy from the devops system whose provenance and wiring are described in `scripts/README.md`, and the Pulumi program under `deploy/`.
 
+The Pulumi program is a Go module of its own, so it is outside the Node gate and its checks are run by hand:
+
+```bash
+make deploy-check
+```
+
+That is the module's own `go test` and `go vet` (`deploy/go.mod`), and it needs no cloud credentials and no secrets.
