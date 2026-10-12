@@ -17,7 +17,7 @@ No test framework is currently configured.
 
 **Stack**: Next.js 16, React 19, TypeScript, Tailwind CSS v4
 
-**Deployment**: Docker multi-stage build; deployment is done only by the human through the devops system
+**Deployment**: Docker multi-stage build; a landing on main ships through the release bot, with no human step (see Deployment)
 
 ### Directory Structure
 
@@ -63,7 +63,22 @@ Two endpoints exist for container health checks:
 
 ## Deployment
 
-Deployment is done only by the human through the devops system (see the `devops` rig's `docs/design.md`). There is no deploy pipeline in this repository.
+Nobody deploys by hand, and nothing waits on an approval. A change ships when it
+lands on main:
+
+1. `.forgejo/workflows/staging.yml` runs on every landing: it builds the commit
+   main is at, applies that digest to staging, and then the integration job waits
+   for the service to report that commit on `/api/version` and runs
+   `make integration` against it. A commit whose integration job is green is
+   green on staging, and that job's result is the only thing a release reads.
+2. The release bot releases the newest commit that has a green integration job,
+   at most once a day, only after at least 6 hours have passed since the last
+   release, and never between 22:00 and 07:00 America/Chicago. No tag and no
+   human step is involved.
+
+The runners, the keys and the bot's policy belong to the `devops` system (see
+the `devops` rig's `docs/design.md`); this repository carries the workflow and
+the scripts it calls, and no credential.
 
 ## Docker Build
 
@@ -78,7 +93,7 @@ Build arg `NEXT_PUBLIC_APP_URL` can be passed for environment-specific builds.
 
 - Gate: `make gate` (npm ci, lint, typecheck, build, test) must pass with no network access to any cloud and no secrets. The landing gate runs the same command.
 - `make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]` is the tier that tests a deployment, and it is not part of the gate. It installs the dependencies itself (`npm ci`) because the staging workflow runs it in a checkout that has installed nothing, and it refuses a run with no `STAGING_URL` before that install.
-- You never have cloud credentials and never deploy. Do not run `gcloud`, `pulumi` or any cloud CLI, and do not add secrets, keys or tokens to the repo. Deployment is done only by the human through the devops system (see the `devops` rig's `docs/design.md`).
+- You never have cloud credentials and never deploy by hand. Do not run `gcloud`, `pulumi` or any cloud CLI, and do not add secrets, keys or tokens to the repo. A change ships from main without you: landing is what deploys (see Deployment).
 - The container contract the deploy system relies on: root `Dockerfile`, the server listens on `$PORT` (8080), health route `/api/health`, no baked secrets. `NEXT_PUBLIC_APP_URL` is public build-time config, never a secret.
 - This is a real organisation's public site: do not invent facts, names, dates, phone numbers, addresses or donation links. Content you are unsure about stays as it is or is flagged in your commit message for the human.
 - The contact form currently only logs to the console and does not send anything. Do not make it look more functional than it is, and do not wire a mail or form service (that needs a secret and a design decision).
