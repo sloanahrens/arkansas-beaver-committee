@@ -1,4 +1,4 @@
-.PHONY: install ci-install build start lint typecheck check test presubmit gate deploy-check integration integration-url-check
+.PHONY: install ci-install build start lint typecheck check test presubmit gate deploy-check integration integration-url-check smoke smoke-url-check
 
 install:
 	npm install
@@ -69,5 +69,39 @@ integration-url-check:
 			'Set it to the URL the deploy just published, for example:' \
 			'    make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]' \
 			'  STAGING_URL=https://... npm run test:integration' >&2; \
+		exit 1; \
+	fi
+
+# The smoke tier, against a running service rather than a deployment of a known
+# commit:
+#
+#     make smoke URL=https://...
+#
+# URL is the service to check, in the same style as STAGING_URL above and for
+# the same reason: what the run is pointed at arrives by name, from the caller.
+# What it does is one read-only pass -- GET the health path and every public
+# page, and fail, with the reason on stdout, on any answer that is not 2xx or
+# 3xx. No credential, nothing written, and a service that is up answers all
+# eight paths in seconds.
+#
+# ci-install is a prerequisite for the reason it is on integration above: the
+# caller that arrives without node_modules is the one that runs this target
+# from a fresh checkout.
+smoke: smoke-url-check ci-install
+	URL="$(URL)" npm run test:smoke
+
+# Refuse a run that names no service, before the install above runs. The
+# message is the tier's own, byte for byte -- indentation included, which is
+# why the first usage line sits further in than the second, exactly as the
+# check above has it -- because this check runs before node_modules exists and
+# so cannot import it. It is written out here as well for that reason, and
+# tests/makefile-targets.test.ts holds the two copies to each other.
+smoke-url-check:
+	@if [ -z '$(strip $(URL))' ]; then \
+		printf '%s\n' \
+			'URL is not set, so there is no service to smoke.' \
+			'Set it to the URL of the service to check, for example:' \
+			'    make smoke URL=https://...' \
+			'  URL=https://... npm run test:smoke' >&2; \
 		exit 1; \
 	fi

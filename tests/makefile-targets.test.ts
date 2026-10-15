@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { readIntegrationTarget } from "@/lib/integration-target";
+import { readSmokeTarget } from "@/lib/smoke-target";
 
 /**
  * What the Makefile promises its callers. The staging workflow's integration
@@ -18,11 +19,14 @@ import { readIntegrationTarget } from "@/lib/integration-target";
 /** The repository root, where the workflow's Makefile lives. */
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** The two variables the tier reads, which no test here supplies. */
-const TIER_VARS = ["STAGING_URL", "EXPECT_SHA"];
+/** The variables the tiers read, which no test here supplies. */
+const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "URL"];
 
-/** The deployment the plans below are made for. */
+/** The deployment the integration plans below are made for. */
 const TIER_URL = "https://x.example";
+
+/** The service the smoke plans below are made for. */
+const SMOKE_URL = "https://smoke.example";
 
 /**
  * This process's environment, minus the tier's variables: a run under test
@@ -69,6 +73,16 @@ function missingUrlMessage(): string {
   throw new Error("readIntegrationTarget accepted a run with no STAGING_URL");
 }
 
+/** The smoke tier's message for a run that names no service, read from it. */
+function missingSmokeUrlMessage(): string {
+  try {
+    readSmokeTarget({});
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error("readSmokeTarget accepted a run with no URL");
+}
+
 describe("the integration target", () => {
   it("names ci-install, so it installs for the checkout it is run in", () => {
     const makefile = readFileSync(join(ROOT, "Makefile"), "utf8");
@@ -112,6 +126,59 @@ describe("the integration target", () => {
   });
 });
 
+describe("the smoke target", () => {
+  it("names ci-install, so it installs for the checkout it is run in", () => {
+    const makefile = readFileSync(join(ROOT, "Makefile"), "utf8");
+
+    expect(makefile).toMatch(/^smoke:[^\n]*\bci-install\b/m);
+  });
+
+  it("checks the URL, then installs, then runs the tier against it", () => {
+    const lines = plan("smoke", `URL=${SMOKE_URL}`);
+    const check = where(lines, (line) => line.startsWith("if [ -z"));
+    const install = lines.indexOf("npm ci");
+    const tests = where(lines, (line) =>
+      line.startsWith(`URL="${SMOKE_URL}"`)
+    );
+
+    // The same two promises the integration target keeps, for the same two
+    // callers: a mistyped command has to fail on the URL in a second rather
+    // than after npm ci, and the install has to come before the tier, because
+    // the caller that arrives without node_modules is the one that runs this.
+    expect(check).toBeGreaterThan(-1);
+    expect(install).toBeGreaterThan(-1);
+    expect(tests).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(install);
+    expect(install).toBeLessThan(tests);
+  });
+
+  it("runs the smoke tier, and not the integration one", () => {
+    const lines = plan("smoke", `URL=${SMOKE_URL}`).join("\n");
+
+    expect(lines).toContain("test:smoke");
+    expect(lines).not.toContain("test:integration");
+  });
+
+  it("fails with the tier's own message, and does not install first", () => {
+    // In a directory holding the Makefile and nothing else, as the same test
+    // for the integration target does: the check that answers has to be the
+    // target's own, rather than the install failing on the missing
+    // package.json, which is not what a red run's reader needs to be told.
+    const dir = mkdtempSync(join(tmpdir(), "makefile-targets-"));
+    try {
+      writeFileSync(join(dir, "Makefile"), readFileSync(join(ROOT, "Makefile")));
+
+      const { status, output } = make(["smoke"], dir);
+
+      expect(status).not.toBe(0);
+      expect(output).toContain(missingSmokeUrlMessage());
+      expect(output).not.toContain("npm ci");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the gate", () => {
   it("does not run the integration tier", () => {
     // The tier needs a deployment to point at and the gate runs with no
@@ -120,6 +187,15 @@ describe("the gate", () => {
 
     expect(lines.join("\n")).not.toContain("test:integration");
     expect(lines.join("\n")).not.toContain("integration-url-check");
+  });
+
+  it("does not run the smoke tier either", () => {
+    // The same reason: a smoke run needs a service to point at, and the gate
+    // has none.
+    const lines = plan("gate").join("\n");
+
+    expect(lines).not.toContain("test:smoke");
+    expect(lines).not.toContain("smoke-url-check");
   });
 });
 

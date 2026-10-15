@@ -58,6 +58,36 @@ read-only GET with a 15-second timeout: `/api/health` answers 200 with
 The URL and commit are read by `src/lib/integration-target.ts`, whose unit test
 runs in the gate.
 
+## Smoke checks
+
+`make smoke` is the shallow tier, for the question "is this service still
+serving the site?" rather than the integration tier's "is it the commit the
+deploy built?":
+
+```bash
+make smoke URL=https://...
+```
+
+It GETs `/api/health` and every public page, and fails with the reason on
+stdout on any answer that is not 2xx or 3xx; `/api/health` also has to report a
+healthy status. It is read-only: no credential, nothing written, and a service
+that is up answers all eight paths in seconds.
+
+`URL` is the service to check, and it is required: a run that names none fails
+with a message saying so, rather than passing with nothing checked. `http` as
+well as `https`, so the tier can be pointed at a local server. As with the
+integration target, the target installs the dependencies itself (`npm ci`)
+before it runs anything, and the check for a missing `URL` runs before that
+install.
+
+`npm run test:smoke` runs the same project directly (its own
+`vitest.smoke.config.ts`, over `tests/smoke/`). The URL is read by
+`src/lib/smoke-target.ts`, whose unit test runs in the gate, and
+`tests/smoke-tier.test.ts` holds the tier to what it does when it is run: it
+passes against a stand-in that answers, and fails with the reason on stdout
+against one that answers 500, against a URL with nothing listening, and against
+a health path that answers without reporting a healthy status.
+
 ## Deployment
 
 Deployment is done only by the human through the devops system. There is no deploy pipeline in this repository. What the repository carries is the parts the deploy runner reads: the release scripts under `scripts/release/`, a verbatim copy from the devops system whose provenance and wiring are described in `scripts/README.md`, and the Pulumi program under `deploy/`.
