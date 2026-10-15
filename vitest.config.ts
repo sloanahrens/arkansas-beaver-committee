@@ -17,9 +17,14 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.{ts,tsx}"],
-    // The integration tier lives under tests/integration/ and has its own
-    // config (vitest.integration.config.ts): it needs a deployed URL to point
-    // at, and this project has to run with no network at all.
-    exclude: [...configDefaults.exclude, "tests/integration/**"],
+    // The tiers that talk to a running service live under tests/integration/
+    // and tests/smoke/, each with a config of its own
+    // (vitest.integration.config.ts, vitest.smoke.config.ts): they need a URL
+    // to point at, and this project has to run with no network at all.
+    exclude: [
+      ...configDefaults.exclude,
+      "tests/integration/**",
+      "tests/smoke/**",
+    ],
   },
 });
