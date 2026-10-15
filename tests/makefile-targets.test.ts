@@ -20,7 +20,7 @@ import { readSmokeTarget } from "@/lib/smoke-target";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /** The variables the tiers read, which no test here supplies. */
-const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "URL"];
+const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL"];
 
 /** The deployment the integration plans below are made for. */
 const TIER_URL = "https://x.example";
@@ -134,11 +134,11 @@ describe("the smoke target", () => {
   });
 
   it("checks the URL, then installs, then runs the tier against it", () => {
-    const lines = plan("smoke", `URL=${SMOKE_URL}`);
+    const lines = plan("smoke", `PROD_URL=${SMOKE_URL}`);
     const check = where(lines, (line) => line.startsWith("if [ -z"));
     const install = lines.indexOf("npm ci");
     const tests = where(lines, (line) =>
-      line.startsWith(`URL="${SMOKE_URL}"`)
+      line.startsWith(`PROD_URL="${SMOKE_URL}"`)
     );
 
     // The same two promises the integration target keeps, for the same two
@@ -152,8 +152,20 @@ describe("the smoke target", () => {
     expect(install).toBeLessThan(tests);
   });
 
+  it("hands the tier PROD_URL, the name the smoke contract gives it", () => {
+    // The URL arrives under the name the deploy system's smoke contract gives
+    // it -- for the environment it points at, as STAGING_URL above does -- and
+    // the hourly prod check runs `make smoke PROD_URL="$GT_PROD_URL"`. A
+    // target that reads a bare URL is handed an empty one there and fails its
+    // prod check every hour, which is what this holds: the name, end to end,
+    // from the make variable to the run's environment.
+    const lines = plan("smoke", `PROD_URL=${SMOKE_URL}`);
+
+    expect(lines).toContain(`PROD_URL="${SMOKE_URL}" npm run test:smoke`);
+  });
+
   it("runs the smoke tier, and not the integration one", () => {
-    const lines = plan("smoke", `URL=${SMOKE_URL}`).join("\n");
+    const lines = plan("smoke", `PROD_URL=${SMOKE_URL}`).join("\n");
 
     expect(lines).toContain("test:smoke");
     expect(lines).not.toContain("test:integration");
@@ -176,6 +188,17 @@ describe("the smoke target", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("refuses a run handed the URL under any other name", () => {
+    // The variable is named for the environment the URL points at, and that
+    // name is what the hourly prod check hands it: a run that names the
+    // service some other way is a run with nothing named, and it has to fail
+    // saying which name to use rather than smoke nothing and pass.
+    const { status, output } = make(["smoke", `URL=${SMOKE_URL}`]);
+
+    expect(status).not.toBe(0);
+    expect(output).toContain("PROD_URL is not set");
   });
 });
 
