@@ -6,8 +6,8 @@ import { defineConfig } from "vitest/config";
 // integration tier's checks against a deployment of a known commit. It is a
 // project of its own for the same reason integration is -- it needs a URL to
 // point at, and `vitest.config.ts` runs the gate's tests with no network at
-// all. Run it with `make smoke URL=...` or `npm run test:smoke`, either of
-// which fails when URL is unset.
+// all. Run it with `make smoke PROD_URL=...` or `npm run test:smoke`, either of
+// which fails when PROD_URL is unset.
 export default defineConfig({
   resolve: {
     alias: {

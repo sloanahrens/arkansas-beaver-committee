@@ -75,20 +75,23 @@ integration-url-check:
 # The smoke tier, against a running service rather than a deployment of a known
 # commit:
 #
-#     make smoke URL=https://...
+#     make smoke PROD_URL=https://...
 #
-# URL is the service to check, in the same style as STAGING_URL above and for
-# the same reason: what the run is pointed at arrives by name, from the caller.
-# What it does is one read-only pass -- GET the health path and every public
-# page, and fail, with the reason on stdout, on any answer that is not 2xx or
-# 3xx. No credential, nothing written, and a service that is up answers all
-# eight paths in seconds.
+# PROD_URL is the service to check. It is named the way the deploy system's
+# smoke contract names it -- for the environment the URL points at, as
+# STAGING_URL above names the deployment the integration tier tests -- because
+# the hourly prod check is handed exactly that name and runs this target with
+# it: `make smoke PROD_URL="$GT_PROD_URL"`. A target reading a bare URL is
+# handed an empty one there and fails its check every hour. What it does is one
+# read-only pass -- GET the health path and every public page, and fail, with
+# the reason on stdout, on any answer that is not 2xx or 3xx. No credential,
+# nothing written, and a service that is up answers all eight paths in seconds.
 #
 # ci-install is a prerequisite for the reason it is on integration above: the
 # caller that arrives without node_modules is the one that runs this target
 # from a fresh checkout.
 smoke: smoke-url-check ci-install
-	URL="$(URL)" npm run test:smoke
+	PROD_URL="$(PROD_URL)" npm run test:smoke
 
 # Refuse a run that names no service, before the install above runs. The
 # message is the tier's own, byte for byte -- indentation included, which is
@@ -97,11 +100,11 @@ smoke: smoke-url-check ci-install
 # so cannot import it. It is written out here as well for that reason, and
 # tests/makefile-targets.test.ts holds the two copies to each other.
 smoke-url-check:
-	@if [ -z '$(strip $(URL))' ]; then \
+	@if [ -z '$(strip $(PROD_URL))' ]; then \
 		printf '%s\n' \
-			'URL is not set, so there is no service to smoke.' \
+			'PROD_URL is not set, so there is no service to smoke.' \
 			'Set it to the URL of the service to check, for example:' \
-			'    make smoke URL=https://...' \
-			'  URL=https://... npm run test:smoke' >&2; \
+			'    make smoke PROD_URL=https://...' \
+			'  PROD_URL=https://... npm run test:smoke' >&2; \
 		exit 1; \
 	fi

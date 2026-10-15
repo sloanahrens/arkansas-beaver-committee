@@ -95,7 +95,10 @@ function smoke(url: string): Promise<{
   stdout: string;
   stderr: string;
 }> {
-  const env: NodeJS.ProcessEnv = { ...process.env, URL: url };
+  // The tier reads PROD_URL -- the name the smoke contract gives the variable,
+  // and the one `make smoke` hands it -- so that is the name a run under test
+  // is given.
+  const env: NodeJS.ProcessEnv = { ...process.env, PROD_URL: url };
   for (const name of Object.keys(env)) {
     if (name.startsWith("VITEST")) delete env[name];
   }
