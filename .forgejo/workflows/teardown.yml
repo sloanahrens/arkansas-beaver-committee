@@ -80,11 +80,26 @@ env:
   GT_BASE_KEY_FILE: /Users/gt-cloud/.config/gt/base-key.json
 
 jobs:
+  # Every job below names a timeout-minutes, sized by the rule staging.yml
+  # states in full (bead dv-96nw): twice the p95 of that job's recent successful
+  # runs, never below five minutes. A teardown is the flow a late number is
+  # worth least in -- a destroy that hangs holds the one deploy runner -- and the
+  # two jobs that have a run to measure are both far under the floor.
+  #
   # The destroy preview. It deletes nothing, and every job that does depends on
   # it, so a run that is at any ref but a teardown tag stops here rather than at
   # the first destroy.
   preview:
     runs-on: deploy
+    # It plans one stack and prints the plan: 25s in the one run there is,
+    # so the rule leaves it at its five-minute floor.
+    timeout-minutes: 5
+    outputs:
+      # The environments this run deletes, in the order it deletes them: `staging
+      # prod` for a plain tag, `staging` for a `-staging` tag and `prod` for a
+      # `-prod` tag. The ref guard below is the only step that computes it, so the
+      # preview, the plan summary and both destroy conditions read one answer.
+      envs: ${{ steps.ref.outputs.envs }}
     steps:
       # First, before the checkout and before any call that would touch the
       # cloud: a run that is not at a protected `teardown-v*` tag is refused
@@ -93,7 +108,23 @@ jobs:
       # another copy of this file on a branch (the header; bead dv-x3a) — and
       # what it refuses is a start this flow does not design for, the
       # `teardown-vnext` typo included, which would otherwise destroy two stacks.
+      #
+      # The same step reads which stacks the tag names (bead dv-93iw). A tag that
+      # ends in `-staging`, or `-staging-N` for the wrapper's retry, destroys
+      # staging only, so the knob can be proved on staging before it is used on
+      # prod. Any other tag that mentions `staging` is refused rather than read as
+      # a plain tag: `teardown-v1.2.3-stagingx` is a typo for the staging-only
+      # form, and taking it as a plain release suffix would destroy prod too.
+      #
+      # A tag that ends in `-prod`, or `-prod-N`, destroys prod only (bead dv-6wh8):
+      # staging stays up while prod is down. It is the dangerous form, because the
+      # plain release regex accepts `-prod` as an ordinary suffix, so the `-prod`
+      # form is tested first and the plain form is refused for any ref that
+      # mentions prod at all. `teardown-v1.2.3-prodx` and `-staging-prod` are typos
+      # for a single-environment form; read as plain tags they would destroy both
+      # stacks.
       - name: Refuse anything but a protected teardown tag
+        id: ref
         run: |
           set -euo pipefail
           # The whole ref, not the tag name: a branch is exactly the ref a worker
@@ -101,11 +132,21 @@ jobs:
           # is the one require_release_tag accepts in scripts/release/lib.sh,
           # behind the `teardown-` prefix this flow adds, rather than the looser
           # `teardown-v[0-9]*` glob a case statement would allow.
-          if [[ ! $GITHUB_REF =~ ^refs/tags/teardown-v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+          prod_re='^refs/tags/teardown-v[0-9]+\.[0-9]+\.[0-9]+-prod(-[0-9]+)?$'
+          staging_re='^refs/tags/teardown-v[0-9]+\.[0-9]+\.[0-9]+-staging(-[0-9]+)?$'
+          release_re='^refs/tags/teardown-v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'
+          if [[ $GITHUB_REF =~ $prod_re ]]; then
+            envs='prod'
+          elif [[ $GITHUB_REF =~ $staging_re ]]; then
+            envs='staging'
+          elif [[ $GITHUB_REF =~ $release_re && $GITHUB_REF != *staging* && $GITHUB_REF != *prod* ]]; then
+            envs='staging prod'
+          else
             printf 'refusing a teardown outside a protected teardown tag: %s\n' "$GITHUB_REF" >&2
             exit 1
           fi
-          printf 'teardown of %s for %s, at %s\n' "$GT_APP" "${GITHUB_REF#refs/tags/}" "$GITHUB_SHA"
+          printf 'envs=%s\n' "$envs" >>"$GITHUB_OUTPUT"
+          printf 'teardown of %s (%s) for %s, at %s\n' "$GT_APP" "$envs" "${GITHUB_REF#refs/tags/}" "$GITHUB_SHA"
 
       - uses: actions/checkout@v4
         with:
@@ -116,7 +157,14 @@ jobs:
         id: token
         run: |
           set -euo pipefail
-          out="$(scripts/release/mint_token.sh)"
+          # The capture holds what the script writes on stdout, and a failure
+          # ends the step at the assignment, before the print below can show
+          # any of it: print what it wrote, then fail with its own status.
+          out="$(scripts/release/mint_token.sh)" || {
+            status=$?
+            printf '%s\n' "$out"
+            exit "$status"
+          }
           printf '%s\n' "$out"
           printf '%s\n' "$out" | grep -E '^[a-z_]+=' >>"$GITHUB_OUTPUT"
 
@@ -128,9 +176,10 @@ jobs:
       #
       # `--preview-only` is the whole point of this job: the plan is written to
       # a file and shown to the human before anything is deleted.
-      - name: Preview the staging and prod destroys
+      - name: Preview the destroys
         id: plan
         env:
+          ENVS: ${{ steps.ref.outputs.envs }}
           TOKEN_FILE: ${{ steps.token.outputs.token_file }}
         run: |
           set -euo pipefail
@@ -140,7 +189,8 @@ jobs:
           # and pulumi_env exports that (lib.sh). Calling pulumi_env before it
           # would read an unset variable and stop the step before it previews
           # anything.
-          for env_name in staging prod; do
+          # ENVS is the fixed list the ref guard wrote, split on purpose.
+          for env_name in $ENVS; do
             ENV_NAME="$env_name"
             release_target
             pulumi_env "$TOKEN_FILE"
@@ -150,20 +200,21 @@ jobs:
           done
           printf 'work=%s\n' "$work" >>"$GITHUB_OUTPUT"
 
-      - name: Attach both plans to the run record
+      - name: Attach the plans to the run record
         env:
+          ENVS: ${{ steps.ref.outputs.envs }}
           WORK: ${{ steps.plan.outputs.work }}
         run: |
           set -euo pipefail
-          for env_name in staging prod; do
+          for env_name in $ENVS; do
             printf '===== %s: what pulumi destroy will delete =====\n' "$env_name"
             cat "$WORK/destroy-$env_name.diff"
           done
           {
             printf '### Teardown of `%s`\n\n' "$GT_APP"
-            printf 'This run deletes staging first, then prod. Both plans are above.\n'
+            printf 'This run deletes: %s. The plans are above.\n' "${ENVS// /, then }"
             printf 'Each deletes exactly the plan below, and the app'"'"'s project is not touched.\n\n'
-            for env_name in staging prod; do
+            for env_name in $ENVS; do
               printf '#### %s\n\n' "$env_name"
               printf '````\n'
               cat "$WORK/destroy-$env_name.diff"
@@ -177,9 +228,16 @@ jobs:
   # because the instance has none (docs/design.md, section 6.1): what authorizes
   # this run is the ref it is at, checked by the preview job above, and the plan
   # it wrote is in the run summary.
+  #
+  # A `-prod` tag skips this job (bead dv-6wh8): the ref guard's list has no
+  # staging in it, so the staging stack is neither previewed nor destroyed.
   destroy-staging:
     runs-on: deploy
     needs: preview
+    if: ${{ contains(needs.preview.outputs.envs, 'staging') }}
+    # One `pulumi destroy` of the staging stack: 42s in the one run there is, so
+    # the rule leaves it at its five-minute floor.
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -192,7 +250,11 @@ jobs:
         id: token
         run: |
           set -euo pipefail
-          out="$(scripts/release/mint_token.sh)"
+          out="$(scripts/release/mint_token.sh)" || {
+            status=$?
+            printf '%s\n' "$out"
+            exit "$status"
+          }
           printf '%s\n' "$out"
           printf '%s\n' "$out" | grep -E '^[a-z_]+=' >>"$GITHUB_OUTPUT"
 
@@ -217,9 +279,28 @@ jobs:
   # after staging is gone, and its plan is the prod half of the preview above:
   # nothing this workflow does changes prod in between. No environment, for the
   # same reason as destroy-staging.
+  #
+  # A `-staging` tag skips this job (bead dv-93iw): the ref guard's list has no
+  # prod in it, so the prod stack is neither previewed nor destroyed. `preview` is
+  # named in needs because a job reads only its direct needs' outputs.
+  #
+  # A `-prod` tag skips destroy-staging, and a job whose need was skipped is
+  # skipped with it unless its condition says otherwise, so the condition does:
+  # `!cancelled()` stops the implicit success() from vetoing the run, and the rest
+  # puts back what success() was there for. The preview must have passed, and
+  # either the list is prod alone (staging was never going to run) or staging's
+  # destroy succeeded. A staging destroy that failed or was cancelled still
+  # leaves prod alone, as before.
   destroy-prod:
     runs-on: deploy
-    needs: destroy-staging
+    needs: [preview, destroy-staging]
+    if: ${{ !cancelled() && needs.preview.result == 'success' && contains(needs.preview.outputs.envs, 'prod') && (needs.preview.outputs.envs == 'prod' || needs.destroy-staging.result == 'success') }}
+    # No teardown of prod has run yet, so there is no duration to size this
+    # from and the rule's floor is the whole of the argument: five minutes, the
+    # same as its staging twin, whose destroy took 42s. A bound that a first
+    # prod teardown could exceed would be a bound picked from nothing, and the
+    # job-level failure it produces is visible, which an unbounded job is not.
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -230,7 +311,11 @@ jobs:
         id: token
         run: |
           set -euo pipefail
-          out="$(scripts/release/mint_token.sh)"
+          out="$(scripts/release/mint_token.sh)" || {
+            status=$?
+            printf '%s\n' "$out"
+            exit "$status"
+          }
           printf '%s\n' "$out"
           printf '%s\n' "$out" | grep -E '^[a-z_]+=' >>"$GITHUB_OUTPUT"
 
