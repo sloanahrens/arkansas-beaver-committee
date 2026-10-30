@@ -19,8 +19,12 @@ import { readSmokeTarget } from "@/lib/smoke-target";
 /** The repository root, where the workflow's Makefile lives. */
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** The variables the tiers read, which no test here supplies. */
-const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL"];
+/**
+ * The variables the tiers read from the environment, which no test here takes
+ * from outside: a run under test is handed its own, and the assertions below
+ * about what an unnamed run gets do not depend on the developer's shell.
+ */
+const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL", "SITE_KIND"];
 
 /** The deployment the integration plans below are made for. */
 const TIER_URL = "https://x.example";
