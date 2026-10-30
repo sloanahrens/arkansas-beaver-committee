@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { targetUrl } from "@/lib/integration-target";
-import { readSmokeTarget } from "@/lib/smoke-target";
+import { healthVerdict, readSmokeTarget } from "@/lib/smoke-target";
 
 // Read as this file is collected, not inside a test: a run that names no
 // service has nothing to smoke, and a tier that smoked nothing must not report
@@ -89,6 +89,21 @@ async function get(path: string): Promise<Response> {
   );
 }
 
+/**
+ * One path, answered or not: a status of any kind is an answer, and a request
+ * that gets none is null. The health signal can come from either of two paths,
+ * so a 404 on the first must not end the check the way a page's 404 does.
+ */
+async function probe(path: string): Promise<Response | null> {
+  try {
+    return await fetch(targetUrl(target.baseUrl, path), {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    return null;
+  }
+}
+
 describe(`the service at ${target.baseUrl}`, () => {
   it.each(PAGES)("answers %s", async (path) => {
     const response = await get(path);
@@ -100,15 +115,14 @@ describe(`the service at ${target.baseUrl}`, () => {
     expect(response.status).toBeLessThan(400);
   });
 
-  it("answers the health path with a healthy status", async () => {
-    const response = await get("/api/health");
-
-    // The health path is the one answer whose content is a contract as well as
-    // its status -- it is what the deploy watches -- so a 200 carrying anything
-    // but the healthy body fails here.
-    const body = (await response.json()) as { status?: unknown };
-    expect(body.status, `the health path at ${target.baseUrl} did not report a healthy status`).toBe(
-      "healthy",
-    );
+  it("reports a healthy service", async () => {
+    // The health signal is the one answer whose content is a contract as well
+    // as its status -- it is what the deploy watches. A container answers
+    // /api/health; a static deployment has no such route and serves
+    // /version.json, and either one is the signal (healthVerdict says how a
+    // healthy body is held against the second).
+    const verdict = await healthVerdict(probe);
+    if (!verdict.ok) console.log(`smoke=fail url=${target.baseUrl} reason=${verdict.reason}`);
+    expect(verdict.ok, `${target.baseUrl}: ${verdict.reason}`).toBe(true);
   });
 });

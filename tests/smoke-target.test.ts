@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SmokeTargetError, readSmokeTarget } from "@/lib/smoke-target";
+import {
+  SmokeTargetError,
+  healthVerdict,
+  readSmokeTarget,
+  type Probe,
+} from "@/lib/smoke-target";
 
 /** The service these tests point at. */
 const SERVICE_URL = "https://abc-staging.example.run";
@@ -60,5 +65,65 @@ describe("readSmokeTarget", () => {
     expect(() => readSmokeTarget({ PROD_URL: "ftp://example.com" })).toThrow(
       /^PROD_URL must be http or https, not ftp: \(ftp:\/\/example\.com\)\n/,
     );
+  });
+});
+
+/** A probe over fixed answers; a path with none gets no answer at all. */
+function probeOf(answers: Record<string, { status: number; body?: string }>): Probe {
+  return async (path) => {
+    const answer = answers[path];
+    return answer ? new Response(answer.body ?? "", { status: answer.status }) : null;
+  };
+}
+
+describe("healthVerdict", () => {
+  const healthy = { status: 200, body: '{"status":"healthy"}' };
+
+  it("passes a deployment with only /api/health", async () => {
+    expect(await healthVerdict(probeOf({ "/api/health": healthy }))).toEqual({
+      ok: true,
+      reason: "",
+    });
+  });
+
+  it("passes a deployment with only /version.json", async () => {
+    const verdict = await healthVerdict(
+      probeOf({ "/api/health": { status: 404 }, "/version.json": { status: 200 } })
+    );
+
+    expect(verdict.ok).toBe(true);
+  });
+
+  it("fails a deployment with neither, saying what each answered", async () => {
+    const verdict = await healthVerdict(
+      probeOf({ "/api/health": { status: 404 } })
+    );
+
+    expect(verdict).toEqual({
+      ok: false,
+      reason:
+        "neither health signal answered: /api/health 404, /version.json no answer",
+    });
+  });
+
+  it("does not let /version.json cover for a health path that is not healthy", async () => {
+    // A container serves both routes; a sick one must not pass on the second.
+    const verdict = await healthVerdict(
+      probeOf({
+        "/api/health": { status: 200, body: '{"status":"degraded"}' },
+        "/version.json": { status: 200 },
+      })
+    );
+
+    expect(verdict.ok).toBe(false);
+    expect(verdict.reason).toContain("did not report a healthy status");
+  });
+
+  it("falls back to /version.json when /api/health answers an error", async () => {
+    const verdict = await healthVerdict(
+      probeOf({ "/api/health": { status: 500 }, "/version.json": { status: 200 } })
+    );
+
+    expect(verdict.ok).toBe(true);
   });
 });

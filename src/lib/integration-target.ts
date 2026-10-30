@@ -12,7 +12,15 @@ export interface IntegrationTarget {
   baseUrl: string;
   /** The commit the deployment must report, or null when the run names none. */
   expectedSha: string | null;
+  /**
+   * How the deployment serves the site: a container answers the version and
+   * health API routes, a static one serves version.json and the pages as files.
+   */
+  siteKind: SiteKind;
 }
+
+/** The two ways a deployment serves the site. */
+export type SiteKind = "container" | "static";
 
 /**
  * Raised when a run does not say where to point. That is not a failed check
@@ -31,6 +39,21 @@ const USAGE = [
   "  make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]",
   "  STAGING_URL=https://... npm run test:integration",
 ].join("\n");
+
+/**
+ * Read SITE_KIND: unset or empty is the container kind, so a run that does not
+ * name it behaves as it always did. Anything but the two kinds is an error
+ * rather than a quiet fallback, since a typo would otherwise test the wrong
+ * routes and report on them.
+ */
+function readSiteKind(raw: string | undefined): SiteKind {
+  const kind = (raw ?? "").trim().toLowerCase();
+  if (kind === "" || kind === "container") return "container";
+  if (kind === "static") return "static";
+  throw new IntegrationTargetError(
+    `SITE_KIND must be container or static, not ${raw?.trim()}\n  ${USAGE}`,
+  );
+}
 
 /**
  * Read the deployment to test from a run's environment.
@@ -84,6 +107,7 @@ export function readIntegrationTarget(
   return {
     baseUrl,
     expectedSha: env.EXPECT_SHA?.trim() || null,
+    siteKind: readSiteKind(env.SITE_KIND),
   };
 }
 
@@ -114,4 +138,73 @@ export function isSameCommit(reported: string, expected: string): boolean {
   const b = expected.trim().toLowerCase();
   const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
   return shorter.length >= SHORTEST_COMMIT && longer.startsWith(shorter);
+}
+
+/** Fetches one path on the deployment; the tier's own request, or a fake. */
+export type Getter = (path: string) => Promise<Response>;
+
+/**
+ * The public pages of the site, one path each. A static deployment serves them
+ * as files, so every one is asked for; tests/pages.test.tsx holds the same
+ * seven against the page functions.
+ */
+export const PUBLIC_PAGES = [
+  "/",
+  "/about",
+  "/about-beavers",
+  "/contact",
+  "/donate",
+  "/get-help",
+  "/resources",
+];
+
+/**
+ * What is wrong with a static deployment's version.json, as one line each; an
+ * empty list is a deployment that reports the commit the run deployed. Where
+ * the container kind asks /api/version, the static kind asks the file at the
+ * site root, which a missing build answers with a 404.
+ */
+export async function staticVersionProblems(
+  get: Getter,
+  expectedSha: string | null,
+): Promise<string[]> {
+  const response = await get("/version.json");
+  if (response.status !== 200) {
+    return [`GET /version.json answered ${response.status}, want 200`];
+  }
+  if (expectedSha === null) return [];
+
+  let commit: unknown;
+  try {
+    commit = ((await response.json()) as { commit?: unknown }).commit;
+  } catch {
+    return ["/version.json is not JSON"];
+  }
+  if (typeof commit !== "string") {
+    return ["/version.json carries no commit string"];
+  }
+  if (!isSameCommit(commit, expectedSha)) {
+    return [
+      `the deployment reports ${commit}, this run deployed ${expectedSha}`,
+    ];
+  }
+  return [];
+}
+
+/**
+ * Every public page that did not answer 2xx, named by its URL. Redirects are
+ * not followed or accepted here: a static site answers its own pages.
+ */
+export async function staticPageProblems(
+  baseUrl: string,
+  get: Getter,
+): Promise<string[]> {
+  const problems: string[] = [];
+  for (const path of PUBLIC_PAGES) {
+    const response = await get(path);
+    if (response.status < 200 || response.status >= 300) {
+      problems.push(`GET ${targetUrl(baseUrl, path)} answered ${response.status}`);
+    }
+  }
+  return problems;
 }

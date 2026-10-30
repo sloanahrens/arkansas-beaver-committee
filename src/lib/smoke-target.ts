@@ -74,3 +74,46 @@ export function readSmokeTarget(
   // log line should name the service the way whoever ran this named it.
   return { baseUrl };
 }
+
+/** Asks one path of the service; null is a request that got no answer. */
+export type Probe = (path: string) => Promise<Response | null>;
+
+/** The verdict on a service's health signal, with the reason when it fails. */
+export interface HealthVerdict {
+  ok: boolean;
+  reason: string;
+}
+
+/**
+ * Whether the service says it is healthy. A container answers /api/health; a
+ * static deployment has no such route and serves /version.json instead, so
+ * either one answering 2xx passes. The health route is authoritative whenever
+ * it answers 200: a body that is not healthy fails the check even if
+ * /version.json answers, because a container serves both and a sick one must
+ * not pass on the second. Only a health route that did not answer 200 hands
+ * the decision to /version.json.
+ */
+export async function healthVerdict(probe: Probe): Promise<HealthVerdict> {
+  const health = await probe("/api/health");
+  if (health && health.status === 200) {
+    let status: unknown;
+    try {
+      status = ((await health.json()) as { status?: unknown }).status;
+    } catch {
+      status = undefined;
+    }
+    return status === "healthy"
+      ? { ok: true, reason: "" }
+      : { ok: false, reason: "the health path did not report a healthy status" };
+  }
+
+  const version = await probe("/version.json");
+  if (version && version.status >= 200 && version.status < 300) {
+    return { ok: true, reason: "" };
+  }
+  const answer = (r: Response | null) => (r ? String(r.status) : "no answer");
+  return {
+    ok: false,
+    reason: `neither health signal answered: /api/health ${answer(health)}, /version.json ${answer(version)}`,
+  };
+}

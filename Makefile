@@ -42,7 +42,10 @@ deploy-check:
 # The integration tier, against a deployment rather than in the gate:
 #   make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]
 # STAGING_URL is the deployment to test and EXPECT_SHA the commit it must
-# report from /api/version. Both are handed to the test run here, by name, so
+# report from /api/version. SITE_KIND=static tests a static deployment instead:
+# the commit comes from /version.json and every public page is fetched. It is
+# unset for a container deployment, which is tested exactly as before. All are
+# handed to the test run here, by name, so
 # what the tier reads is one list in one place. A run that names no
 # STAGING_URL fails with a message saying so.
 #
@@ -53,7 +56,7 @@ deploy-check:
 # they are listed -- so a mistyped command fails on that message in a second
 # rather than after npm ci.
 integration: integration-url-check ci-install
-	STAGING_URL="$(STAGING_URL)" EXPECT_SHA="$(EXPECT_SHA)" npm run test:integration
+	STAGING_URL="$(STAGING_URL)" EXPECT_SHA="$(EXPECT_SHA)" SITE_KIND="$(SITE_KIND)" npm run test:integration
 
 # Refuse a run that names no deployment, before the install above runs. The
 # message is the tier's own, byte for byte -- indentation included, which is

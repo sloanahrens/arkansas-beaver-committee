@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   IntegrationTargetError,
+  PUBLIC_PAGES,
   isSameCommit,
   readIntegrationTarget,
+  staticPageProblems,
+  staticVersionProblems,
   targetUrl,
 } from "@/lib/integration-target";
 
@@ -24,6 +27,7 @@ describe("readIntegrationTarget", () => {
     expect(target).toEqual({
       baseUrl: "https://abc-staging.example.run",
       expectedSha: FULL_SHA,
+      siteKind: "container",
     });
   });
 
@@ -53,6 +57,7 @@ describe("readIntegrationTarget", () => {
     expect(target).toEqual({
       baseUrl: "https://abc-staging.example.run",
       expectedSha: FULL_SHA,
+      siteKind: "container",
     });
   });
 
@@ -78,17 +83,22 @@ describe("readIntegrationTarget", () => {
     expect(readIntegrationTarget()).toEqual({
       baseUrl: "https://abc-staging.example.run",
       expectedSha: FULL_SHA,
+      siteKind: "container",
     });
   });
 
-  it("reads no environment variable but the two it names", () => {
+  it("reads no environment variable but the three it names", () => {
     const target = readIntegrationTarget({
       STAGING_URL: "https://abc-staging.example.run",
       SECRET_TOKEN: "s3cr3t-do-not-echo",
       EXPECT_SHA_SECRET: "s3cr3t-do-not-echo",
     });
 
-    expect(Object.keys(target).sort()).toEqual(["baseUrl", "expectedSha"]);
+    expect(Object.keys(target).sort()).toEqual([
+      "baseUrl",
+      "expectedSha",
+      "siteKind",
+    ]);
     expect(JSON.stringify(target)).not.toContain("s3cr3t-do-not-echo");
   });
 
@@ -175,5 +185,123 @@ describe("isSameCommit", () => {
 
   it("does not match when the deployment reports no commit", () => {
     expect(isSameCommit("", FULL_SHA)).toBe(false);
+  });
+});
+
+describe("the site kind", () => {
+  const url = { STAGING_URL: "https://abc-staging.example.run" };
+
+  it("is the container kind when the run does not name one", () => {
+    expect(readIntegrationTarget(url).siteKind).toBe("container");
+    expect(readIntegrationTarget({ ...url, SITE_KIND: "" }).siteKind).toBe(
+      "container"
+    );
+    expect(readIntegrationTarget({ ...url, SITE_KIND: "container" }).siteKind).toBe(
+      "container"
+    );
+  });
+
+  it("is static when the run says so, whatever its case", () => {
+    expect(readIntegrationTarget({ ...url, SITE_KIND: " Static " }).siteKind).toBe(
+      "static"
+    );
+  });
+
+  it("refuses a kind it does not know, rather than testing the wrong routes", () => {
+    expect(() => readIntegrationTarget({ ...url, SITE_KIND: "statik" })).toThrow(
+      IntegrationTargetError
+    );
+    expect(() => readIntegrationTarget({ ...url, SITE_KIND: "statik" })).toThrow(
+      /SITE_KIND must be container or static, not statik/
+    );
+  });
+});
+
+/** A fake deployment: the status and body each path answers, 404 otherwise. */
+function fakeSite(
+  answers: Record<string, { status: number; body?: string }>
+): (path: string) => Promise<Response> {
+  return async (path) => {
+    const answer = answers[path] ?? { status: 404 };
+    return new Response(answer.body ?? "", { status: answer.status });
+  };
+}
+
+describe("staticVersionProblems", () => {
+  const commitFile = (commit: string) => ({
+    status: 200,
+    body: JSON.stringify({ commit, builtAt: "2026-10-30T00:00:00Z" }),
+  });
+
+  it("finds nothing wrong when version.json reports the commit", async () => {
+    const get = fakeSite({ "/version.json": commitFile(FULL_SHA) });
+
+    expect(await staticVersionProblems(get, FULL_SHA)).toEqual([]);
+  });
+
+  it("accepts a short sha the build baked against the run's full commit", async () => {
+    const get = fakeSite({ "/version.json": commitFile(FULL_SHA.slice(0, 12)) });
+
+    expect(await staticVersionProblems(get, FULL_SHA)).toEqual([]);
+  });
+
+  it("names both commits when version.json reports another", async () => {
+    const other = "a".repeat(40);
+    const get = fakeSite({ "/version.json": commitFile(other) });
+
+    expect(await staticVersionProblems(get, FULL_SHA)).toEqual([
+      `the deployment reports ${other}, this run deployed ${FULL_SHA}`,
+    ]);
+  });
+
+  it("fails when version.json is missing", async () => {
+    const get = fakeSite({});
+
+    expect(await staticVersionProblems(get, FULL_SHA)).toEqual([
+      "GET /version.json answered 404, want 200",
+    ]);
+  });
+
+  it("fails when version.json is not JSON or carries no commit", async () => {
+    expect(
+      await staticVersionProblems(
+        fakeSite({ "/version.json": { status: 200, body: "<html>" } }),
+        FULL_SHA
+      )
+    ).toEqual(["/version.json is not JSON"]);
+    expect(
+      await staticVersionProblems(
+        fakeSite({ "/version.json": { status: 200, body: "{}" } }),
+        FULL_SHA
+      )
+    ).toEqual(["/version.json carries no commit string"]);
+  });
+
+  it("asks only that the file answers when the run names no commit", async () => {
+    const get = fakeSite({ "/version.json": { status: 200, body: "{}" } });
+
+    expect(await staticVersionProblems(get, null)).toEqual([]);
+  });
+});
+
+describe("staticPageProblems", () => {
+  const base = "https://abc-staging.example.run";
+
+  it("finds nothing wrong when every public page answers 200", async () => {
+    const answers = Object.fromEntries(
+      PUBLIC_PAGES.map((path) => [path, { status: 200 }])
+    );
+
+    expect(await staticPageProblems(base, fakeSite(answers))).toEqual([]);
+  });
+
+  it("names the URL of a page that answers 404", async () => {
+    const answers = Object.fromEntries(
+      PUBLIC_PAGES.map((path) => [path, { status: path === "/donate" ? 404 : 200 }])
+    );
+
+    expect(await staticPageProblems(base, fakeSite(answers))).toEqual([
+      `GET ${base}/donate answered 404`,
+    ]);
   });
 });

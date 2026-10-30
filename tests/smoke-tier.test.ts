@@ -229,6 +229,42 @@ describe("the smoke tier, against a stand-in service", () => {
   );
 
   it(
+    "passes a static deployment, which has /version.json and no health path",
+    async () => {
+      const service = await startStandIn((path) => (path === "/api/health" ? 404 : 200));
+      try {
+        const { status, stdout } = await smoke(service.url);
+
+        expect(status, stdout).toBe(0);
+        expect(service.paths).toContain("/version.json");
+      } finally {
+        await service.close();
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "fails when neither the health path nor /version.json answers",
+    async () => {
+      const service = await startStandIn((path) =>
+        path === "/api/health" || path === "/version.json" ? 404 : 200,
+      );
+      try {
+        const { status, stdout } = await smoke(service.url);
+
+        expect(status).not.toBe(0);
+        expect(stdout).toContain(
+          "neither health signal answered: /api/health 404, /version.json 404",
+        );
+      } finally {
+        await service.close();
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
     "passes when the first request is a cold start that outlasts the request bound",
     async () => {
       // Only the first request to arrive waits out the bound; the second finds

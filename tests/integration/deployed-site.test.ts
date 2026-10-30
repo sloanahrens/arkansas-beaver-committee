@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   isSameCommit,
   readIntegrationTarget,
+  staticPageProblems,
+  staticVersionProblems,
   targetUrl,
 } from "@/lib/integration-target";
 
@@ -41,8 +43,23 @@ async function get(path: string): Promise<Response> {
   }
 }
 
+// SITE_KIND picks the routes: the container kind (the default) asks the health
+// and version API routes, the static kind asks version.json and every page.
+const isStatic = target.siteKind === "static";
+
 describe(`the deployment at ${target.baseUrl}`, () => {
-  it("answers /api/health with 200 and a healthy status", async () => {
+  it.runIf(isStatic)(
+    "reports the commit this deployment was built from in version.json",
+    async () => {
+      expect(await staticVersionProblems(get, target.expectedSha)).toEqual([]);
+    }
+  );
+
+  it.runIf(isStatic)("serves every public page with a 2xx", async () => {
+    expect(await staticPageProblems(target.baseUrl, get)).toEqual([]);
+  });
+
+  it.skipIf(isStatic)("answers /api/health with 200 and a healthy status", async () => {
     const response = await get("/api/health");
 
     expect(response.status).toBe(200);
@@ -68,7 +85,7 @@ describe(`the deployment at ${target.baseUrl}`, () => {
     expect(headingText(await response.text(), 1)).toContain(CONTACT_HEADING);
   });
 
-  it("reports the commit this deployment was built from", async () => {
+  it.skipIf(isStatic)("reports the commit this deployment was built from", async () => {
     const response = await get("/api/version");
 
     expect(response.status).toBe(200);
