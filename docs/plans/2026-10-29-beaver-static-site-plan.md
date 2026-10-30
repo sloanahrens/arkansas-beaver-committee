@@ -450,9 +450,9 @@ These need your credentials, a human gesture or a grant window. Nobody but the o
 
 | # | Step | Exact content | Gate |
 |---|---|---|---|
-| O1 | Approve the grants | The list from D2's comment (full `DeployerStaticPermissions()`), the two APIs `firebasehosting.googleapis.com` and `firebase.googleapis.com`, nothing else. | Sloan's comment on `gt-goose` |
+| O1 | Approve the grants | The list from D2's comment (full `DeployerStaticPermissions()`), the two APIs `firebasehosting.googleapis.com` and `firebase.googleapis.com`, nothing else. Any dependency API Google enables when Firebase is added to the project is listed with those two, or is among the patrol's exempt dependency APIs. | Sloan's comment on `gt-goose` |
 | O2 | Publish the devops library | `publish-module.sh` (human, token per run) so beaver's `deploy/go.mod` can pin a version carrying D7. | D7 landed |
-| O3 | Add Firebase to `gt-abc-m4xq` | One-time: the Firebase Management API `addFirebase` for the project, or the console. | O1 |
+| O3 | Add Firebase to `gt-abc-m4xq` | One time, by API: the Firebase Management API `projects.addFirebase` (v1beta1) on the project. Not the console: its add-Firebase flow enables APIs and creates `firebase-adminsdk-*` accounts that no diff shows (2026-10-30: 28 APIs and a `roles/iam.serviceAccountTokenCreator` grant). Read-only listings, pasted in a comment on `gt-goose` before and after the call: `gcloud services list --enabled --project=gt-abc-m4xq`; `gcloud iam service-accounts list --project=gt-abc-m4xq`; the project IAM policy as role and member names only (`gcloud projects get-iam-policy gt-abc-m4xq`). Run the patrol after the call. If a `firebase-adminsdk-*` account or an API beyond O1's two appears, it is disabled in groups by a reviewed bead and the unused admin account deleted; that bead lands before O4. | O1 |
 | O4 | Apply the reviewed manifest | A second reviewed manifest entry (or the flip, per spec item 11.2) with `platform: static` and the two APIs; run the bootstrap wizard so the custom role and APIs change. | O1, D1, D2 |
 | O5 | Init the static stacks | `app-init-stacks.sh abc` for staging and prod with the KMS secrets provider. | O4 |
 | O6 | Land the workflows | `update-app-workflows.sh` for beaver with the static templates (B6), inside the window. | D10, D11, O2, B9 |
