@@ -63,7 +63,7 @@ A third platform value sits beside `cloudrun` and `kubernetes` in `pkg/manifest`
 
 ## 6. Devops changes
 
-1. **Manifest.** `Platform` accepts `static`. For `static`: environments are `staging` and `prod`; the API list must contain `firebasehosting.googleapis.com` and must not contain `run.googleapis.com`; `runtimeRoles` is empty. `manifests/abc.yaml` gets `platform: static` only when the cutover bead lands, so Cloud Run keeps working during the parallel run (open item 2).
+1. **Manifest and roles.** `Platform` accepts `static`; `CreateDeployerRole` picks the static permission list for it, as it already does for kubernetes. For `static`: environments are `staging` and `prod`; the API list must contain `firebasehosting.googleapis.com` and must not contain `run.googleapis.com`; `runtimeRoles` is empty. `manifests/abc.yaml` gets `platform: static` only when the cutover bead lands, so Cloud Run keeps working during the parallel run (open item 2).
 2. **`internal/hosting`.** A small Go client for the Hosting REST API: create site, create version, populate files, upload the missing files, finalize, release, clone a version into another site, read a site's live version. It takes an `http.Client` and a token source, so tests run against `httptest` with no network.
 3. **`pkg/appdeploy.RunStatic`.** Validates a `StaticSpec` (name, env, project, site ID) and creates one Hosting site. The policy transform refuses every other resource type, as it does for Cloud Run.
 4. **`internal/release` static subcommands** (Go, in the style of epic dv-fec7's `cmd/release`):
@@ -95,7 +95,7 @@ Nothing here is run by a polecat or by goose. The plan lists these for Sloan to 
 
 1. Add Firebase to `gt-abc-m4xq` (a one-time operator step with a Firebase Management API call or the console).
 2. Manifest APIs: add `firebasehosting.googleapis.com` and `firebase.googleapis.com`. This is a reviewed security decision, as the manifest header says.
-3. IAM: `roles/firebasehosting.admin` for `deployer-abc` on `gt-abc-m4xq`. No project-wide Editor and no other role. Whether `serviceusage` or a Firebase management role is also required is open item 4.
+3. IAM: no predefined role. `deployer-abc` holds the custom role `gtDeployerRun`, whose permissions are a reviewed ceiling (`internal/gcp/iam.go`, with a golden ceiling file and a forbidden-permissions list); a kubernetes app already gets its own list. A static app gets a third, `DeployerStaticPermissions()`, holding only the `firebasehosting.sites.*`, `versions.*` and `releases.*` permissions the Pulumi site resource and the release subcommands call, and nothing of Cloud Run's. The bead that writes the list puts it in a bead comment, and Sloan approves that exact list before bootstrap applies it.
 4. Two Hosting sites with explicit IDs, created by the Pulumi stack, not by hand. IDs are globally unique; the suffix is chosen at plan time.
 5. Stacks initialised for the `static` project (`init_stack`, which is operator-run) and the deploy runner's repo allowlist unchanged.
 
@@ -112,7 +112,7 @@ Nothing here is run by a polecat or by goose. The plan lists these for Sloan to 
 1. **`sites.releases` was not read.** The release call and `versionName` need confirming from https://firebase.google.com/docs/reference/hosting/rest before bead D2 pins them.
 2. **Manifest flip timing.** `manifests/abc.yaml` cannot say both `cloudrun` and `static`. The parallel run needs either a second manifest entry for the static sites or the flip to happen at cutover with the Cloud Run teardown in the same step. The first devops bead settles it with the overseer.
 3. **Release bot and statuses.** Believed unchanged; to be confirmed by reading `pkg/releasebot/decide.go`.
-4. **Exact IAM.** `firebasehosting.admin` is the documented admin role. Whether the Pulumi `HostingSite` resource needs more (for example a Firebase management permission) is read from the provider docs in bead D3 and stated in the grant list before approval.
+4. **Exact permission list.** The static deployer role is a custom-role permission list (section 9, item 3). Which permissions the Pulumi Hosting site resource and the Hosting REST calls need is read from the provider and the REST reference in the bead that writes the list, and stated in full for Sloan's approval. The provider is pulumi-gcp v9.37.1 (devops `go.mod`); whether it exposes a Hosting site resource is checked in that bead.
 5. **Dunlin's port: resolved.** All dv-fec7 release subcommand beads are closed and none is open on those files (dunlin, 2026-10-29). The static subcommands land in new files; only the one-line `main.go` edit is shared, and it is its own bead (section 6, item 4). Re-check for an open bead on `main.go` when that bead is filed.
 6. **Spark limits.** 360 MB a day is plenty for six pages, and exceeding it falls back to Blaze billing only if the project is upgraded. The patrol's budget alert stays at $5.
 7. **Contact form.** The page still says "submitted" and sends nothing. This blocks a real launch, not this migration (bv-1j8).
