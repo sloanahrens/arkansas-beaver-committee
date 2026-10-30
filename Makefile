@@ -42,10 +42,7 @@ deploy-check:
 # The integration tier, against a deployment rather than in the gate:
 #   make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]
 # STAGING_URL is the deployment to test and EXPECT_SHA the commit it must
-# report from /api/version. SITE_KIND=static tests a static deployment instead:
-# the commit comes from /version.json and every public page is fetched. It is
-# unset for a container deployment, which is tested exactly as before. All are
-# handed to the test run here, by name, so
+# report from /api/version. Both are handed to the test run here, by name, so
 # what the tier reads is one list in one place. A run that names no
 # STAGING_URL fails with a message saying so.
 #
@@ -75,6 +72,9 @@ integration-url-check:
 		exit 1; \
 	fi
 
+# SITE_KIND (container by default, or static) is handed to both tiers; the static
+# kind reads version.json and has no health API route.
+#
 # The smoke tier, against a running service rather than a deployment of a known
 # commit:
 #
@@ -94,7 +94,7 @@ integration-url-check:
 # caller that arrives without node_modules is the one that runs this target
 # from a fresh checkout.
 smoke: smoke-url-check ci-install
-	PROD_URL="$(PROD_URL)" npm run test:smoke
+	PROD_URL="$(PROD_URL)" SITE_KIND="$(SITE_KIND)" npm run test:smoke
 
 # Refuse a run that names no service, before the install above runs. The
 # message is the tier's own, byte for byte -- indentation included, which is

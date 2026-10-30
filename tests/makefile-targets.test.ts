@@ -169,7 +169,13 @@ describe("the smoke target", () => {
     // from the make variable to the run's environment.
     const lines = plan("smoke", `PROD_URL=${SMOKE_URL}`);
 
-    expect(lines).toContain(`PROD_URL="${SMOKE_URL}" npm run test:smoke`);
+    expect(lines).toContain(`PROD_URL="${SMOKE_URL}" SITE_KIND="" npm run test:smoke`);
+  });
+
+  it("hands the tier SITE_KIND, empty unless the run names one", () => {
+    const named = plan("smoke", `PROD_URL=${SMOKE_URL}`, "SITE_KIND=static");
+
+    expect(named.join("\n")).toContain('SITE_KIND="static" npm run test:smoke');
   });
 
   it("runs the smoke tier, and not the integration one", () => {

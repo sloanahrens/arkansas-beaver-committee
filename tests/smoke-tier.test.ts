@@ -123,7 +123,7 @@ async function unusedUrl(): Promise<string> {
  * the stand-in above answer it while it runs. Vitest's own variables are
  * dropped: this run is a fresh one, not a worker of the run that is making it.
  */
-function smoke(url: string): Promise<{
+function smoke(url: string, siteKind?: string): Promise<{
   status: number | null;
   stdout: string;
   stderr: string;
@@ -132,6 +132,8 @@ function smoke(url: string): Promise<{
   // and the one `make smoke` hands it -- so that is the name a run under test
   // is given.
   const env: NodeJS.ProcessEnv = { ...process.env, PROD_URL: url };
+  delete env.SITE_KIND;
+  if (siteKind) env.SITE_KIND = siteKind;
   for (const name of Object.keys(env)) {
     if (name.startsWith("VITEST")) delete env[name];
   }
@@ -233,7 +235,7 @@ describe("the smoke tier, against a stand-in service", () => {
     async () => {
       const service = await startStandIn((path) => (path === "/api/health" ? 404 : 200));
       try {
-        const { status, stdout } = await smoke(service.url);
+        const { status, stdout } = await smoke(service.url, "static");
 
         expect(status, stdout).toBe(0);
         expect(service.paths).toContain("/version.json");
@@ -245,18 +247,35 @@ describe("the smoke tier, against a stand-in service", () => {
   );
 
   it(
-    "fails when neither the health path nor /version.json answers",
+    "fails a static deployment when neither the health path nor /version.json answers",
     async () => {
       const service = await startStandIn((path) =>
         path === "/api/health" || path === "/version.json" ? 404 : 200,
       );
       try {
-        const { status, stdout } = await smoke(service.url);
+        const { status, stdout } = await smoke(service.url, "static");
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(
           "neither health signal answered: /api/health 404, /version.json 404",
         );
+      } finally {
+        await service.close();
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "fails a container whose health path answers 500 although /version.json answers",
+    async () => {
+      const service = await startStandIn((path) => (path === "/api/health" ? 500 : 200));
+      try {
+        const { status, stdout } = await smoke(service.url);
+
+        expect(status).not.toBe(0);
+        expect(stdout).toContain("the health path answered 500, not 200");
+        expect(service.paths).not.toContain("/version.json");
       } finally {
         await service.close();
       }

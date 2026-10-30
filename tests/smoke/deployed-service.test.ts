@@ -118,10 +118,9 @@ describe(`the service at ${target.baseUrl}`, () => {
   it("reports a healthy service", async () => {
     // The health signal is the one answer whose content is a contract as well
     // as its status -- it is what the deploy watches. A container answers
-    // /api/health; a static deployment has no such route and serves
-    // /version.json, and either one is the signal (healthVerdict says how a
-    // healthy body is held against the second).
-    const verdict = await healthVerdict(probe);
+    // /api/health, and only that is the signal; a static deployment has no such
+    // route and serves /version.json (healthVerdict says how each kind is held).
+    const verdict = await healthVerdict(probe, target.siteKind);
     if (!verdict.ok) console.log(`smoke=fail url=${target.baseUrl} reason=${verdict.reason}`);
     expect(verdict.ok, `${target.baseUrl}: ${verdict.reason}`).toBe(true);
   });

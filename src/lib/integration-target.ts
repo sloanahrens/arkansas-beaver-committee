@@ -209,8 +209,10 @@ export function staticVersionProblems(
 }
 
 /**
- * Every public page that did not answer 2xx, named by its URL. Redirects are
- * not followed or accepted here: a static site answers its own pages.
+ * Every public page that did not answer 2xx, named by its URL. The tier's
+ * request is a plain fetch, whose redirect option defaults to "follow", so a
+ * page that redirects is judged on the page it lands on; a 3xx reaches this
+ * check only from a getter that does not follow redirects, and fails there.
  */
 export async function staticPageProblems(
   baseUrl: string,
