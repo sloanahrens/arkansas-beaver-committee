@@ -73,6 +73,11 @@ stdout on any answer that is not 2xx or 3xx; `/api/health` also has to report a
 healthy status. It is read-only: no credential, nothing written, and a service
 that is up answers all eight paths in seconds.
 
+Each request waits up to 10 seconds for its answer. The first request of a run
+gets a second attempt when it gets no answer, so a service scaled to zero can
+start an instance on it; every later request gets one attempt. A service that
+never answers still fails the first request after both attempts.
+
 `PROD_URL` is the service to check, and it is required: a run that names none
 fails with a message saying so, rather than passing with nothing checked. It is
 named for the environment the URL points at, as `STAGING_URL` is, because that
@@ -89,7 +94,10 @@ install.
 `tests/smoke-tier.test.ts` holds the tier to what it does when it is run: it
 passes against a stand-in that answers, and fails with the reason on stdout
 against one that answers 500, against a URL with nothing listening, and against
-a health path that answers without reporting a healthy status.
+a health path that answers without reporting a healthy status. It also passes
+when the first request is a cold start that outlasts 10 seconds, fails when the
+first request never gets an answer, and fails a later page that outlasts 10
+seconds without a second attempt.
 
 ## Deployment
 
