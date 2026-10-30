@@ -1,4 +1,4 @@
-.PHONY: install ci-install build start lint typecheck check test presubmit gate deploy-check integration integration-url-check smoke smoke-url-check
+.PHONY: install ci-install build start lint typecheck check test presubmit gate deploy-check integration integration-url-check integration-prod integration-prod-url-check smoke smoke-url-check
 
 install:
 	npm install
@@ -109,5 +109,36 @@ smoke-url-check:
 			'Set it to the URL of the service to check, for example:' \
 			'    make smoke PROD_URL=https://...' \
 			'  PROD_URL=https://... npm run test:smoke' >&2; \
+		exit 1; \
+	fi
+
+# The prod check the release workflow runs after a release:
+#
+#     make integration-prod PROD_URL=https://... [EXPECT_SHA=<commit>]
+#
+# It is the integration tier's read-only pass against prod. The tier reads
+# STAGING_URL, so PROD_URL -- the name the deploy system's release workflow
+# hands the URL, as the smoke tier's contract names it -- is passed to it as
+# that variable here. EXPECT_SHA and SITE_KIND go through unchanged for the
+# static kind, whose deployment serves version.json rather than the API routes.
+#
+# ci-install is a prerequisite for the reason it is on integration and smoke:
+# the caller that arrives without node_modules is the one that runs this target
+# from a fresh checkout.
+integration-prod: integration-prod-url-check ci-install
+	STAGING_URL="$(PROD_URL)" EXPECT_SHA="$(EXPECT_SHA)" SITE_KIND="$(SITE_KIND)" npm run test:integration
+
+# Refuse a run that names no deployment, before the install above runs. The
+# message names PROD_URL, the variable this target's caller sets, rather than
+# the STAGING_URL the tier reads, because a red release job's reader has the
+# workflow's command in front of them and not this file. The check runs before
+# node_modules exists and so cannot ask the tier for a message.
+integration-prod-url-check:
+	@if [ -z '$(strip $(PROD_URL))' ]; then \
+		printf '%s\n' \
+			'PROD_URL is not set, so there is no deployment to test.' \
+			'Set it to the URL the release published, for example:' \
+			'    make integration-prod PROD_URL=https://... [EXPECT_SHA=<commit>]' \
+			'  PROD_URL=https://... EXPECT_SHA=<commit> npm run test:integration' >&2; \
 		exit 1; \
 	fi
