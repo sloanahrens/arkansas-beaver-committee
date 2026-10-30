@@ -159,18 +159,19 @@ export const PUBLIC_PAGES = [
 ];
 
 /**
- * What is wrong with a static deployment's version.json, as one line each; an
- * empty list is a deployment that reports the commit the run deployed. Where
- * the container kind asks /api/version, the static kind asks the file at the
+ * What is wrong with a deployment's version report at `path`, as one line
+ * each; an empty list is a deployment that reports the commit the run deployed.
+ * The container kind asks /api/version; the static kind asks the file at the
  * site root, which a missing build answers with a 404.
  */
-export async function staticVersionProblems(
+async function versionProblems(
+  path: string,
   get: Getter,
   expectedSha: string | null,
 ): Promise<string[]> {
-  const response = await get("/version.json");
+  const response = await get(path);
   if (response.status !== 200) {
-    return [`GET /version.json answered ${response.status}, want 200`];
+    return [`GET ${path} answered ${response.status}, want 200`];
   }
   if (expectedSha === null) return [];
 
@@ -178,10 +179,10 @@ export async function staticVersionProblems(
   try {
     commit = ((await response.json()) as { commit?: unknown }).commit;
   } catch {
-    return ["/version.json is not JSON"];
+    return [`${path} is not JSON`];
   }
   if (typeof commit !== "string") {
-    return ["/version.json carries no commit string"];
+    return [`${path} carries no commit string`];
   }
   if (!isSameCommit(commit, expectedSha)) {
     return [
@@ -189,6 +190,22 @@ export async function staticVersionProblems(
     ];
   }
   return [];
+}
+
+/** The container kind's version check: the old version API route. */
+export function containerVersionProblems(
+  get: Getter,
+  expectedSha: string | null,
+): Promise<string[]> {
+  return versionProblems("/api/version", get, expectedSha);
+}
+
+/** The static kind's version check: version.json at the site root. */
+export function staticVersionProblems(
+  get: Getter,
+  expectedSha: string | null,
+): Promise<string[]> {
+  return versionProblems("/version.json", get, expectedSha);
 }
 
 /**

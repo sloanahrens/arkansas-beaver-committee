@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  isSameCommit,
+  containerVersionProblems,
   readIntegrationTarget,
   staticPageProblems,
   staticVersionProblems,
@@ -86,21 +86,6 @@ describe(`the deployment at ${target.baseUrl}`, () => {
   });
 
   it.skipIf(isStatic)("reports the commit this deployment was built from", async () => {
-    const response = await get("/api/version");
-
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { commit?: unknown };
-    if (target.expectedSha === null) {
-      // The run named no commit, so there is none to hold the deployment to;
-      // that the endpoint answered is all this check can say.
-      return;
-    }
-
-    expect(typeof body.commit).toBe("string");
-    expect(
-      isSameCommit(String(body.commit), target.expectedSha),
-      `the deployment reports ${String(body.commit)}, this run deployed ${target.expectedSha}`
-    ).toBe(true);
+    expect(await containerVersionProblems(get, target.expectedSha)).toEqual([]);
   });
 });

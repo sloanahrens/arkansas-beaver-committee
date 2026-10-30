@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   IntegrationTargetError,
   PUBLIC_PAGES,
+  containerVersionProblems,
   isSameCommit,
   readIntegrationTarget,
   staticPageProblems,
@@ -281,6 +282,42 @@ describe("staticVersionProblems", () => {
     const get = fakeSite({ "/version.json": { status: 200, body: "{}" } });
 
     expect(await staticVersionProblems(get, null)).toEqual([]);
+  });
+});
+
+describe("containerVersionProblems", () => {
+  const commitFile = (commit: string) => ({
+    status: 200,
+    body: JSON.stringify({ commit }),
+  });
+
+  it("asks /api/version, and finds nothing wrong when it reports the commit", async () => {
+    const asked: string[] = [];
+    const site = fakeSite({ "/api/version": commitFile(FULL_SHA) });
+    const get = (path: string) => {
+      asked.push(path);
+      return site(path);
+    };
+
+    expect(await containerVersionProblems(get, FULL_SHA)).toEqual([]);
+    expect(asked).toEqual(["/api/version"]);
+  });
+
+  it("fails when /api/version reports another commit", async () => {
+    const other = "b".repeat(40);
+    const get = fakeSite({ "/api/version": commitFile(other) });
+
+    expect(await containerVersionProblems(get, FULL_SHA)).toEqual([
+      `the deployment reports ${other}, this run deployed ${FULL_SHA}`,
+    ]);
+  });
+
+  it("does not take version.json for the version route", async () => {
+    const get = fakeSite({ "/version.json": commitFile(FULL_SHA) });
+
+    expect(await containerVersionProblems(get, FULL_SHA)).toEqual([
+      "GET /api/version answered 404, want 200",
+    ]);
   });
 });
 
