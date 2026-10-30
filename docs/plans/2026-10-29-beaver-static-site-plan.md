@@ -20,6 +20,7 @@
 - Acceptance boxes name a narrow `go test -run` or `vitest run <file>` line. Never `make gate`, never a live-town or live-cloud measurement.
 - Polecats never run `make install`, `gt dolt cleanup` or `rm -rf` outside their worktree, never edit guard allowlists, never touch cloud credentials, never raise a timeout to land.
 - Sign as the session's own agent name. Branches `polecat/<seat>/<bead>`; mine are `crew/goose/<bead>`.
+- **Live-contract rule.** Until the cutover window (design section 8), a bead on main must not change anything the live Cloud Run deploy depends on: the `standalone` build, the `/api/version` and `/api/health` routes, the `Dockerfile`, the Cloud Run `deploy/` program, or the behavior of `make integration` and `make smoke` against a container deployment. Beads that would are window beads and stay held until the operator opens the window.
 - Bead sizing: twenty minutes of one polecat, one deliverable.
 - Hosting API names, field names and the `sites.releases` call are read from https://firebase.google.com/docs/reference/hosting/rest before use (spec section 11, item 1). A bead that depends on a call it cannot confirm stops and comments on the bead.
 
@@ -49,7 +50,7 @@ func (c *Client) Clone(ctx context.Context, targetSiteID string, source Version)
 func (c *Client) LiveVersion(ctx context.Context, siteID string) (Version, error)
 func (c *Client) ListFiles(ctx context.Context, v Version) (map[string]string, error) // path -> hash
 
-// package release (devops internal/release), new file static_content.go
+// package release (devops internal/release), file static_content.go, defined by D6
 type StaticFile struct{ Path string; Gzip []byte; Hash string } // Hash = hex sha256 of Gzip
 func BuildFileSet(dir string) ([]StaticFile, error)            // sorted by Path
 func DigestOf(files map[string]string) string                  // "sha256:" + hex of sorted "path\0hash\n" lines
@@ -61,29 +62,51 @@ func RunStatic(ctx *pulumi.Context, s StaticSpec) (*StaticResult, error)
 type StaticResult struct{ URL pulumi.StringOutput }
 ```
 
-`ServeConfig` carries `cleanUrls`, `trailingSlash` false, and the header rules of beaver's `firebase.json`; its fields come from the REST reference in bead D3.
+```go
+// ServeConfig is the serving configuration a version is created with. Its JSON
+// field names come from the Hosting REST reference's ServingConfig (read in D3).
+type ServeConfig struct {
+    CleanURLs     bool
+    TrailingSlash *bool // nil leaves Hosting's default; the site sets false
+    Headers       []HeaderRule
+}
+type HeaderRule struct {
+    Glob    string
+    Headers map[string]string
+}
+
+// APIError is returned for every non-2xx answer. Error() carries the status and
+// the API's message and never the bearer token or an Authorization header.
+type APIError struct {
+    Status  int
+    Message string
+}
+
+func (e *APIError) Error() string
+```
 
 ## Order and dependencies
 
 ```
 Devops (rig devops, prefix dv-)                     Beaver (rig beaver, prefix bv-)
-D1 manifest platform static ──┐                     B1 static export + version.json route
-D2 static permission list ────┤                     B2 firebase.json + test
-D3 hosting client: site+version ─ D4 files/upload   B3 integration + smoke for static
-D4 ─ D5 release+clone+list                          B4 docs: CLAUDE.md and README
-D6 content set + digest                             (B5, B6 wait on operator steps O2, O4)
-D7 StaticSpec + RunStatic  (needs D1)               B5 static deploy program  (needs D7 + O2)
-D8 release static publish  (needs D3-D6)            B6 workflow set landing   (needs D10, D11, O2)
-D9 release static promote + verify (D5, D6)         B7 post-cutover cleanup   (after O8)
-D10 staging-static workflow template (D8, D9)
-D11 deploy-static workflow template (D8, D9)
+D1 manifest platform static ──┐                     B1 version.json route            (additive)
+D2 static permission list ────┤                     B2 firebase.json + test          (additive)
+D3 hosting client: site+version ─ D4 files/upload   B3 static tier variants          (additive, after B1)
+D4 ─ D5 release+clone+list
+D6 content set + digest                             WINDOW beads, held until deploy/OFF is on main:
+D7 StaticSpec + RunStatic  (needs D1)               B8 export switch, remove container routes (after B1, B3)
+D8 release static publish  (needs D3-D6)           B5 static deploy program     (needs D7 + O2)
+D9 release static promote + verify (D5, D6)         B4 docs: CLAUDE.md and README (after B8, B5)
+D10 staging-static workflow template (D8, D9)       B7 post-cutover cleanup      (after O9)
+D11 deploy-static workflow template (D8, D9)        B9 add deploy/OFF / B10 remove deploy/OFF (window open / close)
 D12 main.go dispatch line (after D8, D9)
 D13 patrol: Hosting site kind (needs D7)
 D14 workflows README + docs (after D11)
 ```
 
-Start order for the dispatcher: D1, D2, D3, D6, B1, B2 (independent). The rest as their dependencies land. File beads in the order above and wire `bd dep add`.
+Everything left of the window line and B1 to B3 are additive: the live Cloud Run deploy keeps working after each lands. B8, B5, B4, B9, B10 are window beads (design section 8), filed but held by the overseer until the operator says the window opens. B6 (landing the static workflows) is an operator step.
 
+Start order for the dispatcher: D1, D3, D6, B2 (independent), then D2 (the list-authoring bead) as D1 lands. B1 waits until its text matches this plan. The rest as their dependencies land.
 ---
 
 ## Devops beads (rig `devops`)
@@ -226,7 +249,7 @@ Start order for the dispatcher: D1, D2, D3, D6, B1, B2 (independent). The rest a
 **Files:** Create `workflows/staging-static.yml`; Modify `workflows/inputs_test.go` and `workflows/workflows_test.go` only to register the new file with the checks that cover every template.
 
 - **Goal:** A `staging-static.yml` template with the same jobs, labels and statuses as `staging.yml`: `off`, `fresh`, `build`, `staging`, `integration`.
-- **Constraints:** Copy `staging.yml`'s structure. The build job runs `npm ci` and `npm run build` and no `docker`. The `staging` job runs `release static publish --env staging` then `release static verify`. The `integration` job runs `make integration` on `ci-base` with no cloud credential, as today. The base key is declared on the jobs that need it and on no others. Every `GT_` variable the file reads already exists in `staging.yml`.
+- **Constraints:** Copy `staging.yml`'s structure. The build job runs `npm ci` and `npm run build` and no `docker`. The `staging` job runs `release static publish --env staging` then `release static verify`. The `integration` job runs `make integration SITE_KIND=static` on `ci-base` with no cloud credential (the `SITE_KIND` switch comes from the beaver tier bead; the default kind stays the container one). The base key is declared on the jobs that need it and on no others. Every `GT_` variable the file reads already exists in `staging.yml`.
 - **Out of scope:** Changing `staging.yml`; landing the file in beaver (B6).
 - **Gate:** `go test ./workflows/...`
 - **Size:** 20 minutes.
@@ -298,22 +321,22 @@ Start order for the dispatcher: D1, D2, D3, D6, B1, B2 (independent). The rest a
 
 ## Beaver beads (rig `beaver`)
 
-### B1: Static export and `version.json`
+### B1: The `version.json` route (additive)
 
-**Files:** Modify `next.config.ts`, `package.json` (no new dependency), `tests/pages.test.tsx`; Create `src/app/version.json/route.ts`; Delete `src/app/api/health/route.ts`, `src/app/api/version/route.ts`, `src/app/health/route.ts` (confirm each path on main before deleting), `tests/health.test.ts`, `tests/version.test.ts` only where they test the deleted routes; keep `src/lib/version.ts` and its tests.
+**Files:** Create `src/app/version.json/route.ts`; Test `tests/version.test.ts` (extend); `src/lib/version.ts` is read, not changed.
 
-- **Goal:** `next build` emits a static `out/` with every page and an `out/version.json` carrying the commit and build time.
-- **Constraints:** `output: "export"`, `images: { unoptimized: true }`, drop `standalone`; keep `NEXT_PUBLIC_BUILD_TIME`. The new route handler is `export const dynamic = "force-static"` and returns `{ commit, builtAt }` from `process.env.GIT_SHA` and `NEXT_PUBLIC_BUILD_TIME` through `readVersionInfo`'s validation (null when absent or malformed). The contact form and every page's content are unchanged. The Dockerfile is not touched (B7).
-- **Out of scope:** `firebase.json` (B2); integration and smoke tests (B3); `deploy/`.
-- **Gate:** `make gate` is the landing gate and is not an acceptance box; the polecat runs `npx vitest run tests/` and `npm run build`.
-- **Size:** 20 minutes.
+- **Goal:** `next build` emits `version.json` with the commit and build time, from a static route handler, with no other behavior change.
+- **Constraints:** Route handler with `export const dynamic = "force-static"` returning `{ commit, builtAt }` built by `readVersionInfo` from `process.env.GIT_SHA` and `NEXT_PUBLIC_BUILD_TIME` (null when unset or malformed). Do not touch `next.config.ts`, `src/app/api/*`, `src/app/health`, the Dockerfile or any test of those routes: the live Cloud Run deploy depends on them. The existing `/api/version` keeps working.
+- **Out of scope:** The export switch (B8); `firebase.json` (B2); the tiers (B3).
+- **Gate:** `npx vitest run tests/version.test.ts`
+- **Size:** 15 minutes.
 - **Acceptance:**
-  - [ ] `npx vitest run tests/version.test.ts tests/pages.test.tsx` passes, with a test that the `version.json` handler returns `commit: null` for an unset `GIT_SHA` and the 40-hex value for a set one.
-  - [ ] `GIT_SHA=0123456789abcdef0123456789abcdef01234567 npm run build` exits 0 and `out/version.json` contains that commit (the polecat records the command output in the bead).
-  - [ ] No file under `src/app/api/` remains.
+  - [ ] `npx vitest run tests/version.test.ts` passes, with a test that the handler returns `commit: null` for an unset `GIT_SHA` and the 40-hex value for a set one.
+  - [ ] `GIT_SHA=0123456789abcdef0123456789abcdef01234567 npm run build` exits 0 and the build output lists a `/version.json` route (the polecat records the output lines in the bead).
+  - [ ] `git diff --stat origin/main` shows no change under `src/app/api` or `src/app/health`.
 - **Depends on:** none.
 
-### B2: `firebase.json` and its test
+### B2: `firebase.json` and its test (additive)
 
 **Files:** Create `firebase.json`, `tests/firebase-config.test.ts`.
 
@@ -327,71 +350,98 @@ Start order for the dispatcher: D1, D2, D3, D6, B1, B2 (independent). The rest a
   - [ ] A comment shows the test red when the `version.json` `no-cache` rule is removed.
 - **Depends on:** none.
 
-### B3: Integration and smoke tiers for a static deployment
+### B3: Static variants of the integration and smoke tiers (additive)
 
-**Files:** Modify `tests/integration/deployed-site.test.ts`, `src/lib/integration-target.ts` (only if it names `/api/version`), `src/lib/smoke-target.ts`, `tests/integration-target.test.ts`, `tests/makefile-targets.test.ts`, `tests/smoke-target.test.ts`, `tests/smoke-tier.test.ts` and the file(s) under `tests/smoke/` (the tier `make smoke` runs).
+**Files:** Modify `tests/integration/deployed-site.test.ts`, `src/lib/integration-target.ts`, `src/lib/smoke-target.ts`, `Makefile`, `tests/integration-target.test.ts`, `tests/makefile-targets.test.ts`, `tests/smoke-target.test.ts`, `tests/smoke-tier.test.ts` and the file(s) under `tests/smoke/`.
 
-- **Goal:** `make integration` and `make smoke` test a static deployment through `/` and `/version.json` instead of `/api/health` and `/api/version`.
-- **Constraints:** The `STAGING_URL`, `EXPECT_SHA` and `PROD_URL` contracts do not change. `/version.json` replaces `/api/version`; every public page is still fetched; a page that returns non-2xx fails with its URL. The existing target-parsing tests keep passing. These files run only against a deployment, so the polecat tests with the module's own fake `fetch`.
-- **Out of scope:** Changing the Makefile targets' names or variables.
+- **Goal:** `make integration SITE_KIND=static` tests a static deployment through `/` and `/version.json`; `make smoke` accepts either health signal; nothing changes for a container deployment.
+- **Constraints:** `SITE_KIND` defaults to the container kind, in which `make integration` behaves byte for byte as today (it still reads `/api/version`), so the live `staging.yml` is unchanged. In the static kind, `/version.json` replaces `/api/version`, `/` replaces `/api/health`, and every public page is still fetched; a non-2xx page fails with its URL. `make smoke` passes when `/api/health` or `/version.json` answers 2xx and every public page answers 2xx or 3xx; its `PROD_URL` contract does not change. No change to any route under `src/app`. Tests run against the module's own fake `fetch`.
+- **Out of scope:** Removing the container variants (B7); the Makefile target names or variables other than the new `SITE_KIND`.
 - **Gate:** `npx vitest run tests/integration-target.test.ts tests/makefile-targets.test.ts tests/smoke-target.test.ts tests/smoke-tier.test.ts`
 - **Size:** 20 minutes.
 - **Acceptance:**
   - [ ] `npx vitest run tests/integration-target.test.ts tests/makefile-targets.test.ts tests/smoke-target.test.ts tests/smoke-tier.test.ts` passes.
-  - [ ] A unit test over the checks' logic (extract it to a pure function if needed) passes for: matching commit, other commit, missing `version.json`, a 404 page.
-  - [ ] `grep -rn "api/version\|api/health" tests src` finds nothing.
-- **Depends on:** B1 (the paths it removes).
+  - [ ] A unit test over the static checks passes for: matching commit, other commit, missing `version.json`, a 404 page.
+  - [ ] A test passes showing the default (container) kind still requires `/api/version` to report the commit, and fails when it does not.
+  - [ ] A test passes showing smoke accepts a deployment with only `/api/health`, and one with only `/version.json`, and fails with neither.
+- **Depends on:** B1.
 
-### B4: Say the site is static
+### B8: Static export switch and removal of the container routes (window)
 
-**Files:** Modify `CLAUDE.md`, `README.md`.
+**Files:** Modify `next.config.ts`, `tests/pages.test.tsx`; Delete `src/app/api/health/route.ts`, `src/app/api/version/route.ts`, `src/app/health/route.ts`, `tests/health.test.ts`, and the parts of `tests/version.test.ts` that import the deleted routes.
 
-- **Goal:** The two files describe the static site: export build, `out/`, `version.json`, release bot, no container.
-- **Constraints:** Remove the Docker, standalone and `/api/health` sections. Keep the Gas Town rules section, including the contact-form rule, unchanged. Add the static contract: `make integration`, `make smoke`, `firebase.json`.
-- **Out of scope:** Code changes.
-- **Gate:** `make lint` is not required; the polecat reads the diff.
-- **Size:** 10 minutes.
+- **Goal:** `npm run build` emits a static `out/` with every page and `out/version.json`.
+- **Constraints:** `output: "export"`, `images: { unoptimized: true }`, drop `standalone`; keep `NEXT_PUBLIC_BUILD_TIME`. Page content and the contact form are unchanged. The Dockerfile is not touched (B7). **Held until `deploy/OFF` is on main** (design section 8): this bead breaks the live Cloud Run build on purpose.
+- **Out of scope:** The tiers; docs; the Dockerfile.
+- **Gate:** `npx vitest run tests/pages.test.tsx tests/version.test.ts`
+- **Size:** 20 minutes.
 - **Acceptance:**
-  - [ ] `grep -n "standalone\|Dockerfile\|api/health" CLAUDE.md README.md` finds nothing.
-  - [ ] `CLAUDE.md` still holds the Gas Town rules section verbatim.
-- **Depends on:** B1, B2, B3 (so the text matches the code).
+  - [ ] `npx vitest run tests/pages.test.tsx tests/version.test.ts` passes.
+  - [ ] `GIT_SHA=0123456789abcdef0123456789abcdef01234567 npm run build` exits 0, `out/version.json` contains that commit and `out/about.html` exists (output recorded in the bead).
+  - [ ] No file under `src/app/api` remains.
+- **Depends on:** B1, B3, and the window (B9).
 
-### B5: Static `deploy/` program
+### B9 and B10: Open and close the window (window)
+
+**Files:** Create `deploy/OFF` (B9); Delete `deploy/OFF` (B10).
+
+- **Goal:** B9 lands the plain file that makes `staging.yml`'s `off` job skip the Cloud Run staging deploy; B10 removes it.
+- **Constraints:** One file each; contents a single line saying why ("static-site cutover window, see gt-goose"). The overseer releases B9 and B10; neither is dispatched earlier.
+- **Out of scope:** Any workflow edit.
+- **Gate:** `git diff --stat origin/main` shows only that file.
+- **Size:** 5 minutes each.
+- **Acceptance:**
+  - [ ] B9: `deploy/OFF` exists on the branch and nothing else changed. B10: `deploy/OFF` is gone and nothing else changed.
+- **Depends on:** B9 after the additive beads and devops D10, D11; B10 after B8, B5 and the operator's workflow landing (O6).
+
+### B5: Static `deploy/` program (window)
 
 **Files:** Modify `deploy/main.go`, `deploy/main_test.go`, `deploy/Pulumi.staging.yaml`, `deploy/Pulumi.prod.yaml`, `deploy/go.mod`, `deploy/go.sum`.
 
 - **Goal:** The Pulumi program calls `appdeploy.RunStatic` with a `StaticSpec` read from stack config and exports the site URL.
-- **Constraints:** Config keys: `abc:name`, `abc:env`, `abc:project`, `abc:siteId`; no `imageDigest`, `port` or `healthPath`. `deploy/go.mod` pins an exact `gt.local/devops` version that carries D7. The project name in `Pulumi.yaml` stays `abc`. The mock test follows the existing one in `main_test.go`. Encrypted-key lines in the stack files are copied unchanged. **Do not file this bead until operator step O2 is done**, since it needs a published library version.
-- **Out of scope:** Removing the Cloud Run program before cutover. Until then it lives on a branch, not on main (see B7).
+- **Constraints:** Config keys: `abc:name`, `abc:env`, `abc:project`, `abc:siteId`; no `imageDigest`, `port` or `healthPath`. `deploy/go.mod` pins an exact `gt.local/devops` version that carries `RunStatic`. The project name in `Pulumi.yaml` stays `abc`. The mock test follows the existing one in `main_test.go`. Encrypted-key lines in the stack files are copied unchanged. **Do not file until operator step O2 is done** (a published library version), and held until the window is open.
+- **Out of scope:** Removing anything else.
 - **Gate:** `cd deploy && go test ./...`
 - **Size:** 20 minutes.
 - **Acceptance:**
   - [ ] `cd deploy && go test ./...` passes, with the mock test asserting one Hosting site and an exported `url`.
   - [ ] `cd deploy && go vet ./...` is clean.
-- **Depends on:** D7, O2.
+- **Depends on:** D7, O2, B9.
 
-### B6: Land the static workflow set
+### B4: Say the site is static (window)
 
-**Files:** Create/Modify `.forgejo/workflows/staging.yml`, `.forgejo/workflows/deploy.yml`.
+**Files:** Modify `CLAUDE.md`, `README.md`.
 
-- **Goal:** Beaver's workflows are the `staging-static.yml` and `deploy-static.yml` templates with `GT_APP` and `GT_PROJECT` set.
-- **Constraints:** These files are hook-protected; they land by the operator's `update-app-workflows` path, not a polecat. This is an **operator step (O6)**, listed here so the dependency is visible. Do not file it as a polecat bead.
-- **Depends on:** D10, D11, O2, O4.
+- **Goal:** The two files describe the static site: export build, `out/`, `version.json`, release bot, no container.
+- **Constraints:** Remove the Docker, standalone and `/api/health` sections. Keep the Gas Town rules section, including the contact-form rule, unchanged. State only what the repo can back: the text must match the workflows and code on main when it lands, which is why this bead waits for B8 and B5 (an earlier docs change was rejected for claiming more than the repo backed).
+- **Out of scope:** Code changes.
+- **Gate:** the polecat reads the diff against `Makefile`, `firebase.json` and `.forgejo/workflows`.
+- **Size:** 10 minutes.
+- **Acceptance:**
+  - [ ] `grep -n "standalone\|Dockerfile\|api/health" CLAUDE.md README.md` finds nothing.
+  - [ ] `CLAUDE.md` still holds the Gas Town rules section verbatim.
+- **Depends on:** B8, B5.
 
-### B7: Post-cutover cleanup
+### B6: Land the static workflow set (operator step)
 
-**Files:** Delete `Dockerfile`, the Cloud Run `deploy/` configuration no longer used; Modify `Makefile` only if a target names the Dockerfile.
+**Files:** `.forgejo/workflows/staging.yml`, `.forgejo/workflows/deploy.yml`.
+
+- The two files are the `staging-static.yml` and `deploy-static.yml` templates with `GT_APP` and `GT_PROJECT` set. They are hook-protected and land by the operator's `update-app-workflows` path inside the window. Not a polecat bead.
+- **Depends on:** D10, D11, O2, O4, B9.
+
+### B7: Post-cutover cleanup (after cutover)
+
+**Files:** Delete `Dockerfile`; Modify `Makefile` and the tier sources only to remove the container variants and make `SITE_KIND=static` the default.
 
 - **Goal:** No Cloud Run or container leftovers remain in beaver.
-- **Constraints:** Filed only after operator step O8 (Sloan verifies Firebase prod). Deleting a file means editing every caller: grep `Makefile`, `.forgejo/workflows`, `tests/` for each deleted name first.
-- **Out of scope:** The Artifact Registry repository (an operator step after one more release).
+- **Constraints:** Filed only after operator step O9 (the Cloud Run teardown). Deleting a file means editing every caller: grep `Makefile`, `.forgejo/workflows`, `tests/` for each deleted name first. The hourly health check must keep passing, so the smoke tier keeps accepting `/version.json`.
+- **Out of scope:** The Artifact Registry repository (O10).
 - **Gate:** `npx vitest run tests/makefile-targets.test.ts`
 - **Size:** 15 minutes.
 - **Acceptance:**
   - [ ] `git ls-files Dockerfile` prints nothing.
   - [ ] `npx vitest run tests/makefile-targets.test.ts` passes.
-- **Depends on:** O8.
-
+- **Depends on:** O9.
 ---
 
 ## Operator steps (not beads for polecats)
@@ -405,14 +455,15 @@ These need your credentials, a human gesture or a grant window. Nobody but the o
 | O3 | Add Firebase to `gt-abc-m4xq` | One-time: the Firebase Management API `addFirebase` for the project, or the console. | O1 |
 | O4 | Apply the reviewed manifest | A second reviewed manifest entry (or the flip, per spec item 11.2) with `platform: static` and the two APIs; run the bootstrap wizard so the custom role and APIs change. | O1, D1, D2 |
 | O5 | Init the static stacks | `app-init-stacks.sh abc` for staging and prod with the KMS secrets provider. | O4 |
-| O6 | Land the workflows | `update-app-workflows.sh` for beaver with the static templates (B6). | D10, D11, O2 |
-| O7 | First release | The release bot, not a hand tag. Confirm staging, then prod, then `/version.json` on both `*.web.app` URLs. | O5, O6, B5 |
+| O6 | Land the workflows | `update-app-workflows.sh` for beaver with the static templates (B6), inside the window. | D10, D11, O2, B9 |
+| O7 | First release | Close the window (B10). The next landing runs the static staging; the release bot, not a hand tag, releases. Confirm staging, then prod, then `/version.json` on both `*.web.app` URLs. | O5, O6, B5, B8, B10 |
 | O8 | Sloan verifies prod | Sloan opens the prod URL, reads every page, and says go. | O7 |
 | O9 | Cutover | Flip `manifests/abc.yaml` to `platform: static`, update `apps/abc.yaml` URLs and `ops/cloud-check.apps`, run `teardown-v*` for the Cloud Run services. | O8 |
 | O10 | Registry cleanup | Remove the Artifact Registry repository after one more release. | O9 |
 
 ## Self-review
 
-- **Spec coverage:** Sections 5 (B1 to B4, B7), 6.1 (D1, D2), 6.2 (D3 to D5), 6.3 (D7), 6.4 (D6, D8, D9, D12), 6.5 (D10, D11, D14), 6.6 (release bot unchanged; confirmed because `pkg/releasebot/decide.go` has no image or digest references), 6.7 (D13, O9), 7 (D8 to D11), 8 (O7 to O10, B7), 9 (O1 to O5), 10 (every bead's Acceptance). The contact form is untouched, as the spec says.
+- **Live contract:** every bead on main before the window is additive (D1 to D14, B1 to B3); the beads that change what Cloud Run depends on (B8, B5, B4, B9, B10) are held until the window opens (design section 8).
+- **Spec coverage:** Sections 5 (B1 to B5, B7 to B10), 6.1 (D1, D2), 6.2 (D3 to D5), 6.3 (D7), 6.4 (D6, D8, D9, D12), 6.5 (D10, D11, D14), 6.6 (release bot unchanged; confirmed because `pkg/releasebot/decide.go` has no image or digest references), 6.7 (D13, O9), 7 (D8 to D11), 8 (O7 to O10, B7), 9 (O1 to O5), 10 (every bead's Acceptance). The contact form is untouched, as the spec says.
 - **Placeholders:** none; the three items that depend on external facts (the `sites.releases` call in D5, the Pulumi Hosting resource in D7, the permission list in D2) are explicit stop-and-comment conditions, not blanks.
 - **Type consistency:** `Client`, `Version`, `Populate`, `StaticFile`, `BuildFileSet`, `DigestOf`, `StaticSpec` and `RunStatic` are defined once in the interface block and used with those names everywhere.
