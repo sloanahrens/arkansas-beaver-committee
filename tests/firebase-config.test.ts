@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { PUBLIC_PAGES } from "@/lib/integration-target";
+
 interface HeaderRule {
   source: string;
   headers: { key: string; value: string }[];
@@ -48,6 +50,21 @@ describe("firebase.json", () => {
 
   it("never caches html", () => {
     expect(cacheControl("**/*.html")).toBe("no-cache");
+  });
+
+  // cleanUrls serves a page at /about, not /about.html, and Firebase matches a
+  // rule's source against the request URL before any rewrite, so the
+  // **/*.html rule above never reaches the URL a visitor asks for. A page left
+  // without a rule of its own falls back to Hosting's default browser cache,
+  // and a page cached that way can outlive the release it was built for. The
+  // page list comes from PUBLIC_PAGES, so a page added to the site without a
+  // rule here fails rather than going uncached.
+  it("never caches a public page at the clean URL it is served at", () => {
+    for (const page of PUBLIC_PAGES) {
+      expect(cacheControl(page), `no Cache-Control rule for ${page}`).toBe(
+        "no-cache",
+      );
+    }
   });
 
   it("names no project, site or credential", () => {
