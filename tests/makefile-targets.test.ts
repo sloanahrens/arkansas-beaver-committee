@@ -106,6 +106,14 @@ describe("the integration target", () => {
     expect(install).toBeLessThan(tests);
   });
 
+  it("hands the tests SITE_KIND, empty unless the run names one", () => {
+    const named = plan("integration", `STAGING_URL=${TIER_URL}`, "SITE_KIND=static");
+    const unnamed = plan("integration", `STAGING_URL=${TIER_URL}`);
+
+    expect(named.join("\n")).toContain('SITE_KIND="static" npm run test:integration');
+    expect(unnamed.join("\n")).toContain('SITE_KIND="" npm run test:integration');
+  });
+
   it("fails with the tier's own message, and does not install first", () => {
     // In a directory holding the Makefile and nothing else, so that the check
     // answering is the target's own: were the install to run instead, it would
@@ -161,7 +169,13 @@ describe("the smoke target", () => {
     // from the make variable to the run's environment.
     const lines = plan("smoke", `PROD_URL=${SMOKE_URL}`);
 
-    expect(lines).toContain(`PROD_URL="${SMOKE_URL}" npm run test:smoke`);
+    expect(lines).toContain(`PROD_URL="${SMOKE_URL}" SITE_KIND="" npm run test:smoke`);
+  });
+
+  it("hands the tier SITE_KIND, empty unless the run names one", () => {
+    const named = plan("smoke", `PROD_URL=${SMOKE_URL}`, "SITE_KIND=static");
+
+    expect(named.join("\n")).toContain('SITE_KIND="static" npm run test:smoke');
   });
 
   it("runs the smoke tier, and not the integration one", () => {

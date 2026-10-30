@@ -53,7 +53,7 @@ deploy-check:
 # they are listed -- so a mistyped command fails on that message in a second
 # rather than after npm ci.
 integration: integration-url-check ci-install
-	STAGING_URL="$(STAGING_URL)" EXPECT_SHA="$(EXPECT_SHA)" npm run test:integration
+	STAGING_URL="$(STAGING_URL)" EXPECT_SHA="$(EXPECT_SHA)" SITE_KIND="$(SITE_KIND)" npm run test:integration
 
 # Refuse a run that names no deployment, before the install above runs. The
 # message is the tier's own, byte for byte -- indentation included, which is
@@ -72,6 +72,9 @@ integration-url-check:
 		exit 1; \
 	fi
 
+# SITE_KIND (container by default, or static) is handed to both tiers; the static
+# kind reads version.json and has no health API route.
+#
 # The smoke tier, against a running service rather than a deployment of a known
 # commit:
 #
@@ -91,7 +94,7 @@ integration-url-check:
 # caller that arrives without node_modules is the one that runs this target
 # from a fresh checkout.
 smoke: smoke-url-check ci-install
-	PROD_URL="$(PROD_URL)" npm run test:smoke
+	PROD_URL="$(PROD_URL)" SITE_KIND="$(SITE_KIND)" npm run test:smoke
 
 # Refuse a run that names no service, before the install above runs. The
 # message is the tier's own, byte for byte -- indentation included, which is
