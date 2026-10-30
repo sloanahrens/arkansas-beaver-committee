@@ -19,8 +19,12 @@ import { readSmokeTarget } from "@/lib/smoke-target";
 /** The repository root, where the workflow's Makefile lives. */
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** The variables the tiers read, which no test here supplies. */
-const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL"];
+/**
+ * The variables the tiers read from the environment, which no test here takes
+ * from outside: a run under test is handed its own, and the assertions below
+ * about what an unnamed run gets do not depend on the developer's shell.
+ */
+const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL", "SITE_KIND"];
 
 /** The deployment the integration plans below are made for. */
 const TIER_URL = "https://x.example";
@@ -216,6 +220,89 @@ describe("the smoke target", () => {
   });
 });
 
+describe("the integration-prod target", () => {
+  it("names ci-install, so it installs for the checkout it is run in", () => {
+    const makefile = readFileSync(join(ROOT, "Makefile"), "utf8");
+
+    expect(makefile).toMatch(/^integration-prod:[^\n]*\bci-install\b/m);
+  });
+
+  it("checks the URL, then installs, then runs the integration tier", () => {
+    const lines = plan("integration-prod", `PROD_URL=${TIER_URL}`);
+    const check = where(lines, (line) => line.startsWith("if [ -z"));
+    const install = lines.indexOf("npm ci");
+    const tests = where(lines, (line) =>
+      line.startsWith(`STAGING_URL="${TIER_URL}"`)
+    );
+
+    // The same two promises the integration and smoke targets keep, for the
+    // same caller: a run that names no URL has to fail on it in a second
+    // rather than after npm ci, and the install has to come before the tier
+    // because the release workflow arrives without node_modules.
+    expect(check).toBeGreaterThan(-1);
+    expect(install).toBeGreaterThan(-1);
+    expect(tests).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(install);
+    expect(install).toBeLessThan(tests);
+  });
+
+  it("hands the tier PROD_URL as the deployment to test, and the rest through", () => {
+    // The tier reads STAGING_URL, so the prod URL the release workflow names
+    // has to reach it under that name; EXPECT_SHA and SITE_KIND are handed on
+    // as the run set them, the latter for the static kind.
+    const lines = plan(
+      "integration-prod",
+      `PROD_URL=${TIER_URL}`,
+      "EXPECT_SHA=abc1234",
+      "SITE_KIND=static"
+    );
+
+    expect(lines).toContain(
+      `STAGING_URL="${TIER_URL}" EXPECT_SHA="abc1234" SITE_KIND="static" npm run test:integration`
+    );
+  });
+
+  it("hands EXPECT_SHA and SITE_KIND through empty when the run names none", () => {
+    const lines = plan("integration-prod", `PROD_URL=${TIER_URL}`);
+
+    expect(lines).toContain(
+      `STAGING_URL="${TIER_URL}" EXPECT_SHA="" SITE_KIND="" npm run test:integration`
+    );
+  });
+
+  it("fails with a message naming PROD_URL, and does not install first", () => {
+    // In a directory holding the Makefile and nothing else, as the same tests
+    // for the other two tiers do: the check that answers has to be this
+    // target's own, rather than the install failing on the missing
+    // package.json, which is not what a red release job's reader needs.
+    const dir = mkdtempSync(join(tmpdir(), "makefile-targets-"));
+    try {
+      writeFileSync(join(dir, "Makefile"), readFileSync(join(ROOT, "Makefile")));
+
+      const { status, output } = make(["integration-prod"], dir);
+
+      expect(status).not.toBe(0);
+      expect(output).toContain("PROD_URL is not set");
+      expect(output).not.toContain("npm ci");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a run handed the URL under the tier's own name", () => {
+    // The release workflow hands the URL as PROD_URL. A run that names only
+    // STAGING_URL is a run with nothing named for this target, and it has to
+    // fail saying which name to use rather than test nothing and pass.
+    const { status, output } = make([
+      "integration-prod",
+      `STAGING_URL=${TIER_URL}`,
+    ]);
+
+    expect(status).not.toBe(0);
+    expect(output).toContain("PROD_URL is not set");
+  });
+});
+
 describe("the gate", () => {
   it("does not run the integration tier", () => {
     // The tier needs a deployment to point at and the gate runs with no
@@ -233,6 +320,14 @@ describe("the gate", () => {
 
     expect(lines).not.toContain("test:smoke");
     expect(lines).not.toContain("smoke-url-check");
+  });
+
+  it("does not run the prod check", () => {
+    // The same reason again: the prod check needs a release to test, and the
+    // gate has no deployment to point at.
+    const lines = plan("gate").join("\n");
+
+    expect(lines).not.toContain("integration-prod");
   });
 });
 
