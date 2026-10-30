@@ -300,7 +300,7 @@ Start order for the dispatcher: D1, D2, D3, D6, B1, B2 (independent). The rest a
 
 ### B1: Static export and `version.json`
 
-**Files:** Modify `next.config.ts`, `package.json` (no new dependency), `tests/pages.test.tsx`; Create `src/app/version.json/route.ts`; Delete `src/app/api/health/route.ts`, `src/app/api/version/route.ts`, `src/app/health/page.tsx` (confirm each path on main before deleting), `tests/health.test.ts`, `tests/version.test.ts` only where they test the deleted routes; keep `src/lib/version.ts` and its tests.
+**Files:** Modify `next.config.ts`, `package.json` (no new dependency), `tests/pages.test.tsx`; Create `src/app/version.json/route.ts`; Delete `src/app/api/health/route.ts`, `src/app/api/version/route.ts`, `src/app/health/route.ts` (confirm each path on main before deleting), `tests/health.test.ts`, `tests/version.test.ts` only where they test the deleted routes; keep `src/lib/version.ts` and its tests.
 
 - **Goal:** `next build` emits a static `out/` with every page and an `out/version.json` carrying the commit and build time.
 - **Constraints:** `output: "export"`, `images: { unoptimized: true }`, drop `standalone`; keep `NEXT_PUBLIC_BUILD_TIME`. The new route handler is `export const dynamic = "force-static"` and returns `{ commit, builtAt }` from `process.env.GIT_SHA` and `NEXT_PUBLIC_BUILD_TIME` through `readVersionInfo`'s validation (null when absent or malformed). The contact form and every page's content are unchanged. The Dockerfile is not touched (B7).
@@ -329,15 +329,15 @@ Start order for the dispatcher: D1, D2, D3, D6, B1, B2 (independent). The rest a
 
 ### B3: Integration and smoke tiers for a static deployment
 
-**Files:** Modify `tests/integration/deployed-site.test.ts`, `src/lib/integration-target.ts` (only if it names `/api/version`), `src/lib/smoke-target.ts`, `tests/integration-target.test.ts`, `tests/makefile-targets.test.ts`; the smoke test file that `make smoke` runs (read `Makefile` for its path).
+**Files:** Modify `tests/integration/deployed-site.test.ts`, `src/lib/integration-target.ts` (only if it names `/api/version`), `src/lib/smoke-target.ts`, `tests/integration-target.test.ts`, `tests/makefile-targets.test.ts`, `tests/smoke-target.test.ts`, `tests/smoke-tier.test.ts` and the file(s) under `tests/smoke/` (the tier `make smoke` runs).
 
 - **Goal:** `make integration` and `make smoke` test a static deployment through `/` and `/version.json` instead of `/api/health` and `/api/version`.
 - **Constraints:** The `STAGING_URL`, `EXPECT_SHA` and `PROD_URL` contracts do not change. `/version.json` replaces `/api/version`; every public page is still fetched; a page that returns non-2xx fails with its URL. The existing target-parsing tests keep passing. These files run only against a deployment, so the polecat tests with the module's own fake `fetch`.
 - **Out of scope:** Changing the Makefile targets' names or variables.
-- **Gate:** `npx vitest run tests/integration-target.test.ts tests/makefile-targets.test.ts`
+- **Gate:** `npx vitest run tests/integration-target.test.ts tests/makefile-targets.test.ts tests/smoke-target.test.ts tests/smoke-tier.test.ts`
 - **Size:** 20 minutes.
 - **Acceptance:**
-  - [ ] `npx vitest run tests/integration-target.test.ts tests/makefile-targets.test.ts` passes.
+  - [ ] `npx vitest run tests/integration-target.test.ts tests/makefile-targets.test.ts tests/smoke-target.test.ts tests/smoke-tier.test.ts` passes.
   - [ ] A unit test over the checks' logic (extract it to a pure function if needed) passes for: matching commit, other commit, missing `version.json`, a 404 page.
   - [ ] `grep -rn "api/version\|api/health" tests src` finds nothing.
 - **Depends on:** B1 (the paths it removes).
