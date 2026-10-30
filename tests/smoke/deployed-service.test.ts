@@ -13,6 +13,17 @@ const target = readSmokeTarget();
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /**
+ * How many attempts the first request of a run gets. A service scaled to zero
+ * starts an instance when a request arrives and answers only once it is up, so
+ * the first request can outlast REQUEST_TIMEOUT_MS; the second attempt finds
+ * the instance started. Every later request gets one attempt inside the bound.
+ */
+const FIRST_REQUEST_ATTEMPTS = 2;
+
+/** How many requests this run has made, which is how the first one is known. */
+let requestsMade = 0;
+
+/**
  * The public pages a smoke run asks for, one path each. It is the shallowest
  * thing that says the service is still serving the site it was built from:
  * every page the app routes answers. tests/pages.test.tsx holds the same seven
@@ -45,28 +56,37 @@ function reason(line: string): Error {
  */
 async function get(path: string): Promise<Response> {
   const url = targetUrl(target.baseUrl, path);
+  const attempts = requestsMade === 0 ? FIRST_REQUEST_ATTEMPTS : 1;
+  requestsMade += 1;
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (cause) {
-    // A bare fetch failure says "fetch failed" and names neither the URL nor
-    // the time it was given. This is the line a red run has to carry.
-    const why = cause instanceof Error ? cause.message : String(cause);
-    throw reason(
-      `smoke=fail url=${url} reason=no answer within ${REQUEST_TIMEOUT_MS / 1000}s: ${why}`,
-    );
+  let why = "";
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (cause) {
+      // A bare fetch failure says "fetch failed" and names neither the URL nor
+      // the time it was given. The last one is the line a red run carries.
+      why = cause instanceof Error ? cause.message : String(cause);
+      continue;
+    }
+
+    // 2xx is an answer, and so is a 3xx that sends the caller somewhere; a 4xx
+    // or a 5xx is a page that did not serve, which is what this tier is for.
+    // Only a request that got no answer is retried: an error page is not a cold
+    // start, and it fails at once.
+    if (response.status < 200 || response.status >= 400) {
+      throw reason(`smoke=fail url=${url} status=${response.status}`);
+    }
+
+    return response;
   }
 
-  // 2xx is an answer, and so is a 3xx that sends the caller somewhere; a 4xx
-  // or a 5xx is a page that did not serve, which is what this tier is for.
-  if (response.status < 200 || response.status >= 400) {
-    throw reason(`smoke=fail url=${url} status=${response.status}`);
-  }
-
-  return response;
+  throw reason(
+    `smoke=fail url=${url} reason=no answer within ${REQUEST_TIMEOUT_MS / 1000}s, in ${attempts} attempt(s): ${why}`,
+  );
 }
 
 describe(`the service at ${target.baseUrl}`, () => {

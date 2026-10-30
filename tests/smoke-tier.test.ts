@@ -25,38 +25,68 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
  */
 const RUN_TIMEOUT_MS = 60_000;
 
+/**
+ * How a stand-in answers one request: at once (0), after that many
+ * milliseconds, or never, which holds the connection open until the service is
+ * closed.
+ */
+type Pace = number | "never";
+
 /** A stand-in service, and the paths it was asked for. */
 interface StandIn {
   /** The URL a smoke run is pointed at. */
   url: string;
   /** Every path the service was asked for, in the order it was asked. */
   paths: string[];
-  /** Stop listening. */
+  /** Stop listening, and drop any connection still held open. */
   close(): Promise<void>;
 }
 
 /**
- * Start a stand-in service that answers `status(path)` and a health body. It
- * records what it was asked for, so a check here can say what the tier did and
- * not only what it printed.
+ * How long the stand-in holds the first request of a run: longer than the
+ * tier's per-request bound, as a service that is starting up does.
+ */
+const COLD_START_MS = 11_000;
+
+/**
+ * Start a stand-in service that answers `status(path)` and a health body, at
+ * the pace `pace(path, index)` gives, where index counts the requests before
+ * this one. It records what it was asked for, so a check here can say what the
+ * tier did and not only what it printed.
  */
 async function startStandIn(
   status: (path: string) => number,
-  healthBody = '{"status":"healthy"}',
+  {
+    healthBody = '{"status":"healthy"}',
+    pace = () => 0,
+  }: { healthBody?: string; pace?: (path: string, index: number) => Pace } = {},
 ): Promise<StandIn> {
   const paths: string[] = [];
   const server = createServer((request, response) => {
     const path = request.url ?? "/";
+    const index = paths.length;
     paths.push(path);
 
-    if (path === "/api/health") {
-      response.writeHead(status(path), { "content-type": "application/json" });
-      response.end(healthBody);
+    const answer = () => {
+      if (path === "/api/health") {
+        response.writeHead(status(path), { "content-type": "application/json" });
+        response.end(healthBody);
+        return;
+      }
+
+      response.writeHead(status(path), { "content-type": "text/html" });
+      response.end("<h1>stand-in</h1>");
+    };
+
+    const wait = pace(path, index);
+    if (wait === "never") return;
+    if (wait === 0) {
+      answer();
       return;
     }
-
-    response.writeHead(status(path), { "content-type": "text/html" });
-    response.end("<h1>stand-in</h1>");
+    setTimeout(() => {
+      if (!response.socket?.destroyed) answer();
+    }, wait);
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -66,7 +96,10 @@ async function startStandIn(
     url: `http://127.0.0.1:${port}`,
     paths,
     close: () =>
-      new Promise<void>((resolve) => server.close(() => resolve())),
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
   };
 }
 
@@ -179,13 +212,81 @@ describe("the smoke tier, against a stand-in service", () => {
   it(
     "fails when the health path answers but does not report a healthy status",
     async () => {
-      const service = await startStandIn(() => 200, '{"status":"degraded"}');
+      const service = await startStandIn(() => 200, {
+        healthBody: '{"status":"degraded"}',
+      });
       try {
         const { status, stdout } = await smoke(service.url);
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(service.url);
         expect(stdout).toContain("did not report a healthy status");
+      } finally {
+        await service.close();
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "passes when the first request is a cold start that outlasts the request bound",
+    async () => {
+      // Only the first request to arrive waits out the bound; the second finds
+      // the service up. The check asks the first path twice and passes.
+      const service = await startStandIn(() => 200, {
+        pace: (_path, index) => (index === 0 ? COLD_START_MS : 0),
+      });
+      try {
+        const { status, stdout } = await smoke(service.url);
+
+        expect(status, stdout).toBe(0);
+        expect(service.paths.filter((path) => path === "/")).toHaveLength(2);
+      } finally {
+        await service.close();
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "fails, with the reason on stdout, when the first request never gets an answer",
+    async () => {
+      // A service that holds the connection open never answers either attempt
+      // at the first page, so the check gives up after both and says so.
+      const service = await startStandIn(() => 200, {
+        pace: (path) => (path === "/" ? "never" : 0),
+      });
+      try {
+        const { status, stdout } = await smoke(service.url);
+
+        expect(status).not.toBe(0);
+        expect(stdout).toContain(
+          `smoke=fail url=${service.url}/ reason=no answer within 10s, in 2 attempt(s)`,
+        );
+        expect(service.paths.filter((path) => path === "/")).toHaveLength(2);
+      } finally {
+        await service.close();
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps the 10s bound on a request after the first, which gets one attempt",
+    async () => {
+      // The same stall that the first request rides out fails a later one at
+      // the bound, and the later one is not asked again.
+      const service = await startStandIn(() => 200, {
+        pace: (path) => (path === "/about" ? COLD_START_MS : 0),
+      });
+      try {
+        const { status, stdout } = await smoke(service.url);
+
+        expect(status).not.toBe(0);
+        expect(stdout).toContain(
+          `smoke=fail url=${service.url}/about reason=no answer within 10s, in 1 attempt(s)`,
+        );
+        expect(service.paths.filter((path) => path === "/about")).toHaveLength(1);
       } finally {
         await service.close();
       }
