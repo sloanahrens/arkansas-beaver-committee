@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { targetUrl } from "@/lib/integration-target";
-import { healthVerdict, readSmokeTarget } from "@/lib/smoke-target";
+import {
+  healthVerdict,
+  noAnswerReason,
+  readRequestTimeoutMs,
+  readSmokeTarget,
+} from "@/lib/smoke-target";
 
 // Read as this file is collected, not inside a test: a run that names no
 // service has nothing to smoke, and a tier that smoked nothing must not report
@@ -9,8 +14,12 @@ import { healthVerdict, readSmokeTarget } from "@/lib/smoke-target";
 // which names the variable and the fix.
 const target = readSmokeTarget();
 
-/** How long one request waits for its answer before the check gives up on it. */
-const REQUEST_TIMEOUT_MS = 10_000;
+/**
+ * How long one request waits for its answer before the check gives up on it.
+ * Read from SMOKE_REQUEST_TIMEOUT_MS, which a test of the tier sets low; a real
+ * run sets nothing and waits the 10 s default.
+ */
+const REQUEST_TIMEOUT_MS = readRequestTimeoutMs();
 
 /**
  * How many attempts the first request of a run gets. A service scaled to zero
@@ -85,7 +94,7 @@ async function get(path: string): Promise<Response> {
   }
 
   throw reason(
-    `smoke=fail url=${url} reason=no answer within ${REQUEST_TIMEOUT_MS / 1000}s, in ${attempts} attempt(s): ${why}`,
+    `smoke=fail url=${url} reason=${noAnswerReason(REQUEST_TIMEOUT_MS, attempts)}: ${why}`,
   );
 }
 

@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { noAnswerReason } from "@/lib/smoke-target";
+
 /**
  * What the smoke tier does when it is pointed at a service, held against a
  * stand-in rather than a deployment: the tier is run for real, as a run runs
@@ -19,11 +21,21 @@ import { describe, expect, it } from "vitest";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /**
- * How long one run of the tier may take. It is a nested Vitest run of eight
- * checks against a service on this machine, so seconds; the allowance is for a
- * loaded CI host rather than for the checks themselves.
+ * The bound each run of the tier is given here, in milliseconds, through
+ * SMOKE_REQUEST_TIMEOUT_MS. It is well under a second so that a run which has
+ * to wait the bound out waits that long and no longer; every expected reason
+ * below is derived from it. A real run leaves the variable unset and waits the
+ * 10 s default.
  */
-const RUN_TIMEOUT_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 250;
+
+/**
+ * How long one run of the tier may take. It is a nested Vitest run of eight
+ * checks against a service on this machine, and its waits are the bound above
+ * rather than ten seconds; the allowance leaves room for npm and Vitest to
+ * start on a loaded CI host, and is set from the bound rather than raised.
+ */
+const RUN_TIMEOUT_MS = 8 * REQUEST_TIMEOUT_MS;
 
 /**
  * How a stand-in answers one request: at once (0), after that many
@@ -43,10 +55,11 @@ interface StandIn {
 }
 
 /**
- * How long the stand-in holds the first request of a run: longer than the
- * tier's per-request bound, as a service that is starting up does.
+ * How long the stand-in holds the first request of a run: a little longer than
+ * the bound the run is given, as a service that is starting up does, so the
+ * first attempt waits the bound out and the second finds the service up.
  */
-const COLD_START_MS = 11_000;
+const COLD_START_MS = REQUEST_TIMEOUT_MS + 200;
 
 /**
  * Start a stand-in service that answers `status(path)` and a health body, at
@@ -130,8 +143,14 @@ function smoke(url: string, siteKind?: string): Promise<{
 }> {
   // The tier reads PROD_URL -- the name the smoke contract gives the variable,
   // and the one `make smoke` hands it -- so that is the name a run under test
-  // is given.
-  const env: NodeJS.ProcessEnv = { ...process.env, PROD_URL: url };
+  // is given. SMOKE_REQUEST_TIMEOUT_MS is this file's own: a real run sets
+  // nothing and waits the default, while here the bound is short enough to
+  // wait out.
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PROD_URL: url,
+    SMOKE_REQUEST_TIMEOUT_MS: String(REQUEST_TIMEOUT_MS),
+  };
   delete env.SITE_KIND;
   if (siteKind) env.SITE_KIND = siteKind;
   for (const name of Object.keys(env)) {
@@ -206,7 +225,9 @@ describe("the smoke tier, against a stand-in service", () => {
       const { status, stdout } = await smoke(url);
 
       expect(status).not.toBe(0);
-      expect(stdout).toContain(`smoke=fail url=${url}/ reason=no answer within 10s`);
+      expect(stdout).toContain(
+        `smoke=fail url=${url}/ reason=${noAnswerReason(REQUEST_TIMEOUT_MS, 2)}`,
+      );
     },
     RUN_TIMEOUT_MS,
   );
@@ -284,7 +305,7 @@ describe("the smoke tier, against a stand-in service", () => {
   );
 
   it(
-    "passes when the first request is a cold start that outlasts the request bound",
+    "passes when the first request is a cold start that outlasts the request bound, in two attempts",
     async () => {
       // Only the first request to arrive waits out the bound; the second finds
       // the service up. The check asks the first path twice and passes.
@@ -304,7 +325,7 @@ describe("the smoke tier, against a stand-in service", () => {
   );
 
   it(
-    "fails, with the reason on stdout, when the first request never gets an answer",
+    "fails, with the reason on stdout, when the first request never gets an answer in two attempts",
     async () => {
       // A service that holds the connection open never answers either attempt
       // at the first page, so the check gives up after both and says so.
@@ -316,7 +337,7 @@ describe("the smoke tier, against a stand-in service", () => {
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(
-          `smoke=fail url=${service.url}/ reason=no answer within 10s, in 2 attempt(s)`,
+          `smoke=fail url=${service.url}/ reason=${noAnswerReason(REQUEST_TIMEOUT_MS, 2)}`,
         );
         expect(service.paths.filter((path) => path === "/")).toHaveLength(2);
       } finally {
@@ -327,7 +348,7 @@ describe("the smoke tier, against a stand-in service", () => {
   );
 
   it(
-    "keeps the 10s bound on a request after the first, which gets one attempt",
+    "keeps the request bound on a request after the first, which gets one attempt",
     async () => {
       // The same stall that the first request rides out fails a later one at
       // the bound, and the later one is not asked again.
@@ -339,7 +360,7 @@ describe("the smoke tier, against a stand-in service", () => {
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(
-          `smoke=fail url=${service.url}/about reason=no answer within 10s, in 1 attempt(s)`,
+          `smoke=fail url=${service.url}/about reason=${noAnswerReason(REQUEST_TIMEOUT_MS, 1)}`,
         );
         expect(service.paths.filter((path) => path === "/about")).toHaveLength(1);
       } finally {
