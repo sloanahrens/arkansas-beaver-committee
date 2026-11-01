@@ -21,13 +21,13 @@
 #                     `staging` as an artifact (v3: this Forgejo does not serve
 #                     the v4 artifact protocol).
 #   staging           the first job on the deploy runner: it publishes the site
-#                     to ${GT_APP}-staging with `release static publish`, then
+#                     to ${GT_PROJECT}-staging with `release static publish`, then
 #                     `release static verify`s the tag's commit. Its digest output
 #                     is the identity of the content staging serves.
 #   prod              `release static promote` with that digest: it recomputes the
 #                     digest of staging's live version and refuses unless it is
 #                     the one passed, then clones that version onto
-#                     ${GT_APP}-prod, so prod serves what staging served and
+#                     ${GT_PROJECT}-prod, so prod serves what staging served and
 #                     nothing between the two rebuilds anything. Then verify.
 #   prod-integration  deploy.yml's job, on the CI runner, with SITE_KIND=static.
 # The `release` binary is the one the deploy image carries. The cloud permissions
@@ -82,8 +82,9 @@ concurrency:
 
 env:
   # The app's name is its repository's; its project was fixed when bootstrap
-  # created it. The staging job derives the site ${GT_APP}-staging and the prod
-  # job ${GT_APP}-prod from GT_APP; GT_PROJECT is read by both. GT_BASE_KEY_FILE
+  # created it. The staging job derives the site ${GT_PROJECT}-staging and the prod
+  # job ${GT_PROJECT}-prod from GT_PROJECT, because a Hosting site id is global
+  # across Google and the app name can already be taken (abc-staging was). GT_BASE_KEY_FILE
   # is declared on the two jobs that run on the deploy runner, which are the
   # only two that mint a token.
   GT_APP: abc
@@ -183,7 +184,7 @@ jobs:
           TOKEN_FILE: ${{ steps.token.outputs.token_file }}
         run: |
           set -euo pipefail
-          out="$(release static publish --site "${GT_APP}-staging" --project "$GT_PROJECT" --dir out --token-file "$TOKEN_FILE")" || {
+          out="$(release static publish --site "${GT_PROJECT}-staging" --project "$GT_PROJECT" --dir out --token-file "$TOKEN_FILE")" || {
             status=$?
             printf '%s\n' "$out"
             exit "$status"
@@ -230,7 +231,7 @@ jobs:
           TOKEN_FILE: ${{ steps.token.outputs.token_file }}
         run: |
           set -euo pipefail
-          out="$(release static promote --digest "$DIGEST" --from-site "${GT_APP}-staging" --to-site "${GT_APP}-prod" --token-file "$TOKEN_FILE")" || {
+          out="$(release static promote --digest "$DIGEST" --from-site "${GT_PROJECT}-staging" --to-site "${GT_PROJECT}-prod" --token-file "$TOKEN_FILE")" || {
             status=$?
             printf '%s\n' "$out"
             exit "$status"

@@ -16,7 +16,7 @@
 #                Forgejo does not serve the v4 artifact protocol).
 #   staging      the only job on the deploy runner, and so the only one that
 #                declares GT_BASE_KEY_FILE. It mints a token, runs
-#                `release static publish` to the site ${GT_APP}-staging, and then
+#                `release static publish` to the site ${GT_PROJECT}-staging, and then
 #                `release static verify`, which polls /version.json for the
 #                commit. The `release` binary is the one the deploy image carries.
 #                Its cloud permissions are the static deployer list reviewed in
@@ -68,10 +68,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # GT_APP is the app's name (its repository's); the staging job derives the
-  # site ${GT_APP}-staging from it and the integration job names it in its error.
-  # GT_PROJECT is the GCP project fixed when bootstrap created it, not derived
-  # from the name; the staging job reads it for `release static publish`.
+  # GT_APP is the app name (its repository name). GT_PROJECT is the GCP project
+  # fixed when bootstrap created it, not derived from the name; the staging job
+  # derives the site ${GT_PROJECT}-staging from it, because a Hosting site id is
+  # global across Google and the app name can already be taken.
   # GT_BASE_KEY_FILE is declared on the `staging` job alone, the one job that
   # mints a token and publishes; the other jobs run on the CI runner, which
   # mounts no key. The stack directory, health path and image list staging.yml
@@ -335,7 +335,7 @@ jobs:
           TOKEN_FILE: ${{ steps.token.outputs.token_file }}
         run: |
           set -euo pipefail
-          out="$(release static publish --site "${GT_APP}-staging" --project "$GT_PROJECT" --dir out --token-file "$TOKEN_FILE")" || {
+          out="$(release static publish --site "${GT_PROJECT}-staging" --project "$GT_PROJECT" --dir out --token-file "$TOKEN_FILE")" || {
             status=$?
             printf '%s\n' "$out"
             exit "$status"
