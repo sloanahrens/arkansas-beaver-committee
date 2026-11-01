@@ -1,4 +1,10 @@
-# Hourly health-check workflow template for an app repo (bead dv-4qtt.1).
+# Hourly health-check workflow template for a static app's repo (bead dv-5h44).
+# It is health.yml with the integration call and the prod smoke call each given
+# SITE_KIND=static, and the workflows tests hold it to that: the two files are
+# the same apart from those calls and their comments, so a change to one has to
+# be made to both. The rest of this header is health.yml's, and the reasons in it
+# hold for this file too.
+#
 #
 # Copy this file into an app repo as .forgejo/workflows/health.yml, beside
 # deploy.yml, staging.yml, teardown.yml and up.yml. Those four answer "may this
@@ -133,6 +139,21 @@ on:
 # — and the cost is bounded on this side: an app repo has one of these runs an
 # hour. cancel-in-progress: false for the reason the other files give: the
 # invocation it would cancel may be a release half-way through a stack.
+#
+# Sharing the group is only safe in both directions, and both were measured on
+# this instance (16.0.5, bead dv-shob) rather than assumed. The first is the
+# hold: three runs dispatched into the group, and they ran one at a time, in
+# dispatch order, each starting within seconds of the one before it ending
+# (runs 1302, 1303, 1304). The second is the
+# asymmetry with GitHub: there a newly queued run cancels an older run still
+# *pending* in the group even with cancel-in-progress: false, so an hourly check
+# arriving on a busy landing would cancel the staging run that landing had
+# queued and the release bot would find no green staging for the commit. This
+# instance does not do that — the arriving run queued behind both the run in
+# progress and the one already waiting, the waiting run was not cancelled, and
+# it ran next (runs 1310, 1311, 1312, the third from another file sharing the
+# group, which is the health-arrives-on-a-landing shape). A run of this file is
+# therefore a run that waits, never one that displaces.
 concurrency:
   group: deploy-${{ github.repository }}
   cancel-in-progress: false
@@ -383,7 +404,14 @@ jobs:
 
           # The URL reaches the target as a variable on its command line, from
           # this file's own settings, and never as text spliced into this script.
-          make integration STAGING_URL="$GT_STAGING_URL"
+          #
+          # SITE_KIND=static is the first line a static app's copy differs in (bead
+          # dv-5h44). A static app's staging is the static site, which serves
+          # version.json and no API routes, so the tier has to be told the kind
+          # or it asks the site for /api/health and fails every hour. health.yml
+          # carries no SITE_KIND because a container app's staging is the service
+          # that tier was written against.
+          make integration STAGING_URL="$GT_STAGING_URL" SITE_KIND=static
 
   # The prod check: the app's own read-only smoke target, against the service
   # prod is serving. It runs when the app has released, and only then: prod holds
@@ -431,5 +459,9 @@ jobs:
           fi
 
           # Read-only, and named for the environment it points at, as make
-          # integration is handed STAGING_URL.
-          make smoke PROD_URL="$GT_PROD_URL"
+          # integration is handed STAGING_URL. SITE_KIND=static is the second
+          # line a static app's copy differs in (bead dv-muev): prod is the
+          # static site, which serves version.json and no /api/health, so the
+          # smoke tier has to be told the kind or it asks the site for
+          # /api/health and fails every hour.
+          make smoke PROD_URL="$GT_PROD_URL" SITE_KIND=static
