@@ -96,6 +96,14 @@ export function readSmokeTarget(
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 
 /**
+ * The largest bound a timer can hold, in milliseconds. A node timer keeps its
+ * delay in a signed 32-bit field and fires at once for anything above this, so
+ * a bound past it would abort the first request instead of waiting it out --
+ * the opposite of what a run that raised the bound asked for.
+ */
+const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;
+
+/**
  * Read how long one request may wait for its answer.
  *
  * A run leaves this unset and waits the default; a test of the tier sets it
@@ -106,8 +114,10 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
  * @param env - The environment to read; the process's own by default.
  * @returns The bound in milliseconds.
  * @throws SmokeTargetError - When the value is set to anything but a positive
- *   whole number of milliseconds. A run that meant to lower the bound and
- *   mistyped it must not quietly wait the default instead.
+ *   whole number of milliseconds that a timer can hold. A run that meant to
+ *   lower the bound and mistyped it must not quietly wait the default instead,
+ *   and one that raised it past what a timer holds must not be handed a bound
+ *   that fires at once.
  */
 export function readRequestTimeoutMs(
   env: Record<string, string | undefined> = process.env,
@@ -121,7 +131,18 @@ export function readRequestTimeoutMs(
         `  Leave it unset to wait the default of ${DEFAULT_REQUEST_TIMEOUT_MS / 1000}s.`,
     );
   }
-  return Number(value);
+
+  const timeoutMs = Number(value);
+  // A whole number of digits is not yet a number a timer can hold: 25 digits
+  // are a whole number and a 32-bit delay field still cannot take them.
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs > MAX_REQUEST_TIMEOUT_MS) {
+    throw new SmokeTargetError(
+      `SMOKE_REQUEST_TIMEOUT_MS must be at most ${MAX_REQUEST_TIMEOUT_MS} ms, not ${value}\n` +
+        `  A longer bound is not one a timer holds, so it would end the first request at once.\n` +
+        `  Leave it unset to wait the default of ${DEFAULT_REQUEST_TIMEOUT_MS / 1000}s.`,
+    );
+  }
+  return timeoutMs;
 }
 
 /**

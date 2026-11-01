@@ -89,6 +89,26 @@ describe("the request timeout, read from the environment", () => {
   it("uses a positive whole number as written", () => {
     expect(readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: "400" })).toBe(400);
     expect(readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: " 250 " })).toBe(250);
+    // The largest delay a timer holds is still a whole number, and is used.
+    expect(readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: "2147483647" })).toBe(
+      2_147_483_647
+    );
+  });
+
+  it("refuses a bound no timer can hold", () => {
+    // Both are a run of digits and so pass the shape check, but neither is a
+    // delay: the first is past the 32-bit field a node timer keeps its delay
+    // in, which fires at once instead of waiting, and the second is longer than
+    // a number can hold at all. A run given either would end its first request
+    // about as soon as it made it, and fail with a reason it did not earn.
+    for (const value of ["2147483648", "99999999999999999999"]) {
+      expect(() => readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: value })).toThrow(
+        SmokeTargetError
+      );
+      expect(() => readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: value })).toThrow(
+        /SMOKE_REQUEST_TIMEOUT_MS/
+      );
+    }
   });
 
   it("names a bound under a second as the fraction it is", () => {
