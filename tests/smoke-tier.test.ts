@@ -3,7 +3,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { noAnswerReason } from "@/lib/smoke-target";
 
 /**
  * What the smoke tier does when it is pointed at a service, held against a
@@ -19,11 +21,27 @@ import { describe, expect, it } from "vitest";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /**
- * How long one run of the tier may take. It is a nested Vitest run of eight
- * checks against a service on this machine, so seconds; the allowance is for a
- * loaded CI host rather than for the checks themselves.
+ * The bound each run of the tier is given here, in milliseconds, through
+ * SMOKE_REQUEST_TIMEOUT_MS. It is well under a second so that a run which has
+ * to wait the bound out waits that long and no longer; every expected reason
+ * below is derived from it. A real run leaves the variable unset and waits the
+ * 10 s default.
  */
-const RUN_TIMEOUT_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 250;
+
+/**
+ * The most a run here spends waiting for an answer: the first request of a run
+ * gets two attempts inside the bound and a request after it gets one, so two
+ * attempts is the ceiling every check below is over.
+ */
+const WAIT_ALLOWANCE_MS = 2 * REQUEST_TIMEOUT_MS;
+
+/**
+ * The bound the measurement run below is given. It is short enough that the run
+ * gives up on its first page at once, which is what leaves its wall time
+ * holding the start of npm and Vitest and little else.
+ */
+const MEASURE_REQUEST_TIMEOUT_MS = 50;
 
 /**
  * How a stand-in answers one request: at once (0), after that many
@@ -43,10 +61,11 @@ interface StandIn {
 }
 
 /**
- * How long the stand-in holds the first request of a run: longer than the
- * tier's per-request bound, as a service that is starting up does.
+ * How long the stand-in holds the first request of a run: a little longer than
+ * the bound the run is given, as a service that is starting up does, so the
+ * first attempt waits the bound out and the second finds the service up.
  */
-const COLD_START_MS = 11_000;
+const COLD_START_MS = REQUEST_TIMEOUT_MS + 200;
 
 /**
  * Start a stand-in service that answers `status(path)` and a health body, at
@@ -113,6 +132,44 @@ async function unusedUrl(): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
+/** What one run of the tier gave back. */
+interface TierRun {
+  /** The run's exit status, or null when a signal ended it. */
+  status: number | null;
+  /** What it wrote to stdout, where a failed check leaves its reason. */
+  stdout: string;
+  /** What it wrote to stderr. */
+  stderr: string;
+}
+
+/**
+ * The environment a run under test is given. It reads PROD_URL -- the name the
+ * smoke contract gives the variable, and the one `make smoke` hands it -- so
+ * that is the name a run under test is given. SMOKE_REQUEST_TIMEOUT_MS is this
+ * file's own: a real run sets nothing and waits the default, while here the
+ * bound is short enough to wait out.
+ *
+ * Vitest's own variables are dropped: this run is a fresh one, not a worker of
+ * the run that is making it.
+ */
+function tierEnv(
+  url: string,
+  siteKind?: string,
+  boundMs: number = REQUEST_TIMEOUT_MS,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PROD_URL: url,
+    SMOKE_REQUEST_TIMEOUT_MS: String(boundMs),
+  };
+  delete env.SITE_KIND;
+  if (siteKind) env.SITE_KIND = siteKind;
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("VITEST")) delete env[name];
+  }
+  return env;
+}
+
 /**
  * Run the tier the way a run runs it, and give back its exit status with what
  * it wrote to each stream. The two are kept apart because a failed check has
@@ -120,37 +177,111 @@ async function unusedUrl(): Promise<string> {
  * say whether it did.
  *
  * The child is waited for without blocking this process, which is what lets
- * the stand-in above answer it while it runs. Vitest's own variables are
- * dropped: this run is a fresh one, not a worker of the run that is making it.
+ * the stand-in above answer it while it runs.
  */
-function smoke(url: string, siteKind?: string): Promise<{
-  status: number | null;
-  stdout: string;
-  stderr: string;
-}> {
-  // The tier reads PROD_URL -- the name the smoke contract gives the variable,
-  // and the one `make smoke` hands it -- so that is the name a run under test
-  // is given.
-  const env: NodeJS.ProcessEnv = { ...process.env, PROD_URL: url };
-  delete env.SITE_KIND;
-  if (siteKind) env.SITE_KIND = siteKind;
-  for (const name of Object.keys(env)) {
-    if (name.startsWith("VITEST")) delete env[name];
-  }
-
+function spawnTier(
+  url: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs?: number,
+): Promise<TierRun> {
   return new Promise((resolve, reject) => {
     const child = spawn("npm", ["run", "test:smoke"], { cwd: ROOT, env });
     let stdout = "";
     let stderr = "";
 
+    // A run that outlasts its deadline is killed, not waited out further, so
+    // that a tier that hangs fails this file in seconds rather than holding
+    // the gate. The measurement below is the one run without a deadline: its
+    // whole job is to find out how long a run here takes, and the hook it runs
+    // in carries Vitest's own timeout as its guard.
+    const deadline =
+      timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            child.kill("SIGKILL");
+            reject(
+              new Error(
+                `the tier did not finish within ${timeoutMs} ms, though npm and ` +
+                  `Vitest started in ${startUpMs} ms on this host: the run is ` +
+                  `stuck rather than slow`,
+              ),
+            );
+          }, timeoutMs);
+    const settled = () => {
+      if (deadline !== undefined) clearTimeout(deadline);
+    };
+
     child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
     child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    child.on("error", reject);
-    child.on("close", (status) => resolve({ status, stdout, stderr }));
+    child.on("error", (cause) => {
+      settled();
+      reject(cause);
+    });
+    child.on("close", (status) => {
+      settled();
+      resolve({ status, stdout, stderr });
+    });
   });
 }
 
+/**
+ * How long npm and Vitest take to start on this host, in milliseconds. One run
+ * of the tier is timed against an address nothing answers on, so it gives up
+ * after two short attempts at its first page and what is left of its wall time
+ * is the start.
+ *
+ * It is measured rather than written down as a number because the deadline
+ * below has to hold on a host that is busy, and how much room a busy host needs
+ * is the one thing a number here cannot know. The two attempts are inside the
+ * measurement, which errs towards a longer deadline rather than a shorter one.
+ */
+async function measureStartUp(): Promise<number> {
+  const url = await unusedUrl();
+  const started = performance.now();
+  await spawnTier(url, tierEnv(url, undefined, MEASURE_REQUEST_TIMEOUT_MS));
+
+  return performance.now() - started;
+}
+
+/** The start-up on this host, filled in before the first check runs. */
+let startUpMs = 0;
+
+/**
+ * How long one run of the tier may take, read from the host rather than
+ * guessed. The run is a nested Vitest run of eight checks against a service on
+ * this machine, whose waits are the bound above rather than ten seconds, so
+ * what it costs is the start-up measured on this host plus at most
+ * WAIT_ALLOWANCE_MS of waiting.
+ *
+ * The two parts are counted apart, and the start-up is counted twice, because a
+ * single wall time covering both at once -- which a fixed number is -- fails on
+ * a loaded host over the start-up and says nothing about the tier. The doubling
+ * is the room a run gets over the run it was measured in; one that needs more
+ * than that is a run to look at rather than to wait out further.
+ *
+ * The deadline is kept by the run itself rather than by a timeout handed to the
+ * check, so that a run that gets stuck says what it was measured against;
+ * Vitest's own test timeout is the outer guard above it.
+ */
+function runTimeoutMs(): number {
+  return 2 * startUpMs + WAIT_ALLOWANCE_MS;
+}
+
+/** Run the tier against `url`, with the bound this file gives it. */
+function smoke(url: string, siteKind?: string): Promise<TierRun> {
+  return spawnTier(url, tierEnv(url, siteKind), runTimeoutMs());
+}
+
 describe("the smoke tier, against a stand-in service", () => {
+  /**
+   * Measure this host before anything is timed against it. The hook's guard is
+   * Vitest's own hook timeout, well above a start-up: it is there for a
+   * measurement that hangs, not a bound a busy host is meant to fit inside.
+   */
+  beforeAll(async () => {
+    startUpMs = await measureStartUp();
+  });
+
   it(
     "passes, and asks the health path and every public page",
     async () => {
@@ -175,7 +306,6 @@ describe("the smoke tier, against a stand-in service", () => {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
@@ -195,7 +325,6 @@ describe("the smoke tier, against a stand-in service", () => {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
@@ -206,9 +335,10 @@ describe("the smoke tier, against a stand-in service", () => {
       const { status, stdout } = await smoke(url);
 
       expect(status).not.toBe(0);
-      expect(stdout).toContain(`smoke=fail url=${url}/ reason=no answer within 10s`);
+      expect(stdout).toContain(
+        `smoke=fail url=${url}/ reason=${noAnswerReason(REQUEST_TIMEOUT_MS, 2)}`,
+      );
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
@@ -227,7 +357,6 @@ describe("the smoke tier, against a stand-in service", () => {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
@@ -243,7 +372,6 @@ describe("the smoke tier, against a stand-in service", () => {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
@@ -263,7 +391,6 @@ describe("the smoke tier, against a stand-in service", () => {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
@@ -280,11 +407,10 @@ describe("the smoke tier, against a stand-in service", () => {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
-    "passes when the first request is a cold start that outlasts the request bound",
+    "passes when the first request is a cold start that outlasts the request bound, in two attempts",
     async () => {
       // Only the first request to arrive waits out the bound; the second finds
       // the service up. The check asks the first path twice and passes.
@@ -300,11 +426,10 @@ describe("the smoke tier, against a stand-in service", () => {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
-    "fails, with the reason on stdout, when the first request never gets an answer",
+    "fails, with the reason on stdout, when the first request never gets an answer in two attempts",
     async () => {
       // A service that holds the connection open never answers either attempt
       // at the first page, so the check gives up after both and says so.
@@ -316,18 +441,17 @@ describe("the smoke tier, against a stand-in service", () => {
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(
-          `smoke=fail url=${service.url}/ reason=no answer within 10s, in 2 attempt(s)`,
+          `smoke=fail url=${service.url}/ reason=${noAnswerReason(REQUEST_TIMEOUT_MS, 2)}`,
         );
         expect(service.paths.filter((path) => path === "/")).toHaveLength(2);
       } finally {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 
   it(
-    "keeps the 10s bound on a request after the first, which gets one attempt",
+    "keeps the request bound on a request after the first, which gets one attempt",
     async () => {
       // The same stall that the first request rides out fails a later one at
       // the bound, and the later one is not asked again.
@@ -339,13 +463,12 @@ describe("the smoke tier, against a stand-in service", () => {
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(
-          `smoke=fail url=${service.url}/about reason=no answer within 10s, in 1 attempt(s)`,
+          `smoke=fail url=${service.url}/about reason=${noAnswerReason(REQUEST_TIMEOUT_MS, 1)}`,
         );
         expect(service.paths.filter((path) => path === "/about")).toHaveLength(1);
       } finally {
         await service.close();
       }
     },
-    RUN_TIMEOUT_MS,
   );
 });

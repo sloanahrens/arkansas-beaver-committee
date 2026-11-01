@@ -88,6 +88,73 @@ export function readSmokeTarget(
   return { baseUrl, siteKind: kind === "static" ? "static" : "container" };
 }
 
+/**
+ * The bound a run waits when SMOKE_REQUEST_TIMEOUT_MS is unset: long enough for
+ * a service that was scaled to zero to answer the first request, and the
+ * number the hourly prod check and `make smoke` have always waited.
+ */
+const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * The largest bound a timer can hold, in milliseconds. A node timer keeps its
+ * delay in a signed 32-bit field and fires at once for anything above this, so
+ * a bound past it would abort the first request instead of waiting it out --
+ * the opposite of what a run that raised the bound asked for.
+ */
+const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Read how long one request may wait for its answer.
+ *
+ * A run leaves this unset and waits the default; a test of the tier sets it
+ * low, so that a run which has to wait out the bound costs it a fraction of a
+ * second rather than ten. The bound is an input for that reason: the tier's
+ * behaviour is the same either way, and the value never reaches a real run.
+ *
+ * @param env - The environment to read; the process's own by default.
+ * @returns The bound in milliseconds.
+ * @throws SmokeTargetError - When the value is set to anything but a positive
+ *   whole number of milliseconds that a timer can hold. A run that meant to
+ *   lower the bound and mistyped it must not quietly wait the default instead,
+ *   and one that raised it past what a timer holds must not be handed a bound
+ *   that fires at once.
+ */
+export function readRequestTimeoutMs(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const value = env.SMOKE_REQUEST_TIMEOUT_MS?.trim();
+  if (!value) return DEFAULT_REQUEST_TIMEOUT_MS;
+
+  if (!/^[1-9][0-9]*$/.test(value)) {
+    throw new SmokeTargetError(
+      `SMOKE_REQUEST_TIMEOUT_MS must be a positive whole number of milliseconds, not ${value}\n` +
+        `  Leave it unset to wait the default of ${DEFAULT_REQUEST_TIMEOUT_MS / 1000}s.`,
+    );
+  }
+
+  const timeoutMs = Number(value);
+  // A whole number of digits is not yet a number a timer can hold: 25 digits
+  // are a whole number and a 32-bit delay field still cannot take them.
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs > MAX_REQUEST_TIMEOUT_MS) {
+    throw new SmokeTargetError(
+      `SMOKE_REQUEST_TIMEOUT_MS must be at most ${MAX_REQUEST_TIMEOUT_MS} ms, not ${value}\n` +
+        `  A longer bound is not one a timer holds, so it would end the first request at once.\n` +
+        `  Leave it unset to wait the default of ${DEFAULT_REQUEST_TIMEOUT_MS / 1000}s.`,
+    );
+  }
+  return timeoutMs;
+}
+
+/**
+ * The reason a request that got no answer ends a run with: the bound it waited
+ * out and how many attempts it made. The bound is named in seconds, as the log
+ * has always named it, and is not rounded -- whoever reads a red run learns how
+ * long it waited, so a bound below a second reads as a fraction of one.
+ */
+export function noAnswerReason(timeoutMs: number, attempts: number): string {
+  return `no answer within ${timeoutMs / 1000}s, in ${attempts} attempt(s)`;
+}
+
 /** Asks one path of the service; null is a request that got no answer. */
 export type Probe = (path: string) => Promise<Response | null>;
 

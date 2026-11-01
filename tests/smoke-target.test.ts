@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SmokeTargetError,
   healthVerdict,
+  noAnswerReason,
+  readRequestTimeoutMs,
   readSmokeTarget,
   type Probe,
 } from "@/lib/smoke-target";
@@ -69,6 +71,65 @@ describe("readSmokeTarget", () => {
   it("fails a URL that is neither http nor https", () => {
     expect(() => readSmokeTarget({ PROD_URL: "ftp://example.com" })).toThrow(
       /^PROD_URL must be http or https, not ftp: \(ftp:\/\/example\.com\)\n/,
+    );
+  });
+});
+
+describe("the request timeout, read from the environment", () => {
+  it("keeps the 10s default bound when the variable is unset or empty", () => {
+    // The bound a real run waits, and the way its reason names it: a run that
+    // sets nothing waits ten seconds per request and says so if one gets no
+    // answer. Checked here as values, so nothing waits the ten seconds.
+    const bound = readRequestTimeoutMs({});
+    expect(bound).toBe(10_000);
+    expect(noAnswerReason(bound, 1)).toBe("no answer within 10s, in 1 attempt(s)");
+    expect(readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: "" })).toBe(10_000);
+  });
+
+  it("uses a positive whole number as written", () => {
+    expect(readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: "400" })).toBe(400);
+    expect(readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: " 250 " })).toBe(250);
+    // The largest delay a timer holds is still a whole number, and is used.
+    expect(readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: "2147483647" })).toBe(
+      2_147_483_647
+    );
+  });
+
+  it("refuses a bound no timer can hold", () => {
+    // Both are a run of digits and so pass the shape check, but neither is a
+    // delay: the first is past the 32-bit field a node timer keeps its delay
+    // in, which fires at once instead of waiting, and the second is longer than
+    // a number can hold at all. A run given either would end its first request
+    // about as soon as it made it, and fail with a reason it did not earn.
+    for (const value of ["2147483648", "99999999999999999999"]) {
+      expect(() => readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: value })).toThrow(
+        SmokeTargetError
+      );
+      expect(() => readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: value })).toThrow(
+        /SMOKE_REQUEST_TIMEOUT_MS/
+      );
+    }
+  });
+
+  it("names a bound under a second as the fraction it is", () => {
+    // A run given a short bound must say the bound it actually waited; a
+    // rounded "0s" or "1s" would send its reader after the wrong thing.
+    expect(noAnswerReason(400, 2)).toBe("no answer within 0.4s, in 2 attempt(s)");
+  });
+
+  it.each([
+    { value: "soon", what: "text" },
+    { value: "0", what: "zero" },
+    { value: "-500", what: "a negative number" },
+    { value: "1.5", what: "a fraction" },
+  ])("refuses $what, naming the variable", ({ value }) => {
+    // A run that meant to lower the bound and mistyped it must fail rather
+    // than quietly wait the ten-second default it meant to avoid.
+    expect(() => readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: value })).toThrow(
+      /SMOKE_REQUEST_TIMEOUT_MS/,
+    );
+    expect(() => readRequestTimeoutMs({ SMOKE_REQUEST_TIMEOUT_MS: value })).toThrow(
+      SmokeTargetError,
     );
   });
 });
