@@ -1,25 +1,18 @@
-# The staging stack's settings: the deployment this site describes, minus the
-# one value a release supplies.
-#
-# A release pins `imageDigest` here before the preview (scripts/release/lib.sh,
-# set_digest_config), so the digest is deliberately absent: the image does not
-# exist until the release builds the tag, and a checked-in digest would be a
-# stale one nothing validates. Every other Spec field is this file's.
+# The staging stack's settings: the Firebase Hosting site the staging release
+# publishes to.
 #
 # The keys are namespaced by the Pulumi project name from Pulumi.yaml, the app
-# name in manifests/abc.yaml. Nothing here is a secret: env, project, region,
-# port, health path and memory are all public configuration, and the library
-# refuses an env var whose name looks like a secret (appdeploy.Spec.Validate).
+# name in manifests/abc.yaml. Nothing here is a secret: the app name, the
+# environment, the project and the site ID are all public configuration.
 secretsprovider: gcpkms://projects/gt-abc-m4xq/locations/us-central1/keyRings/pulumi/cryptoKeys/secrets
 encryptedkey: CiQAEhzh89v2SCiTG/fu88ytny9H4inEBCmbt72dKrCAdX4DUV4SSQAffClyI/0gdDAXovgA44DCi2yz8hpZR6F0nWYBBcEf60bAyIf1d3wNNbNIZV9f3kMiVL/kLsNTb1CaDd3EtCvFjiaSva7bL6Q=
 config:
-  # Spec.Name, the app in manifests/abc.yaml. It names the Cloud Run service
-  # <name>-<env> and the runtime service account bootstrap created, so it has
-  # to be the manifest's app, not the repository's name.
+  # StaticSpec.Name, the app in manifests/abc.yaml.
   abc:name: abc
   abc:env: staging
+  # The project that owns the site.
   abc:project: gt-abc-m4xq
-  abc:region: us-central1
-  abc:port: "8080"
-  abc:healthPath: /api/health
-  abc:memory: 512Mi
+  # The site's ID, which Firebase uses as the first label of its web.app
+  # address (https://abc-staging.web.app). IDs are globally unique and match
+  # the library's rule, ^[a-z][a-z0-9-]{4,29}$.
+  abc:siteId: abc-staging
