@@ -11,6 +11,6 @@ config:
   # The project that owns the site.
   abc:project: gt-abc-m4xq
   # The site's ID, which Firebase uses as the first label of its web.app
-  # address (https://abc-prod.web.app). IDs are globally unique and match the
+  # address (https://gt-abc-m4xq-prod.web.app). IDs are globally unique and match the
   # library's rule, ^[a-z][a-z0-9-]{4,29}$.
-  abc:siteId: abc-prod
+  abc:siteId: gt-abc-m4xq-prod
