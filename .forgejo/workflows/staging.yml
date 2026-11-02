@@ -68,10 +68,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # GT_APP is the app name (its repository name). GT_PROJECT is the GCP project
-  # fixed when bootstrap created it, not derived from the name; the staging job
-  # derives the site ${GT_PROJECT}-staging from it, because a Hosting site id is
-  # global across Google and the app name can already be taken.
+  # GT_APP is the app's name (its repository's); the integration job names it in
+  # its error. GT_PROJECT is the GCP project fixed when bootstrap created it, not
+  # derived from the name; the staging job derives the site ${GT_PROJECT}-staging
+  # from it, because a Hosting site id is global across Google and the app name
+  # can already be taken.
   # GT_BASE_KEY_FILE is declared on the `staging` job alone, the one job that
   # mints a token and publishes; the other jobs run on the CI runner, which
   # mounts no key. The stack directory, health path and image list staging.yml
