@@ -36,8 +36,10 @@ import {
  * The tree scan and the scanner's rules. Vitest does not cache test results,
  * so each run reads every tracked file again: a clean tree is checked, never
  * remembered from an earlier run. The tests are hermetic: no network, no
- * model, and the one git test builds its own repository under the OS temp
- * directory and removes it.
+ * model. TestNoOperatorNameInTree is the only one that reads this repository
+ * (its tracked files, read-only, through git); the linked-worktree test builds
+ * its own repository under the OS temp directory and removes it, and every
+ * other test plants its files in memory.
  *
  * The blocked name, the handle and the home and mail fixtures are assembled
  * from pieces, so this file holds no whole word the scan would report.
@@ -85,28 +87,20 @@ function git(cwd: string, args: string[]): void {
 }
 
 describe("the tracked tree", () => {
-  it("TestNoOperatorNameInTree: no tracked file holds a blocked word, a home path or an operator email", () => {
+  it("TestNoOperatorNameInTree: every tracked file is clean and every excuse in allow.tsv is sound", () => {
+    // The one test allowed to read this checkout. The allowlist check lives
+    // here and not in a test of its own because no other test may list the
+    // real tree: it names paths and line hashes, which only this test holds.
     const root = findRepoRoot(HERE);
-    const findings = scanTree(
-      root,
-      defaultRules(),
-      BLOCKED,
-      loadAllow(ALLOW_TEXT),
-    );
+    const paths = trackedFiles(root);
+    const allow = loadAllow(ALLOW_TEXT);
 
-    expect(findings.map(formatFinding)).toEqual([]);
-  });
-
-  it("TestAllowlistMatchesTree: every excuse in allow.tsv is sound and still matches a tracked line", () => {
-    const root = findRepoRoot(HERE);
-    const problems = validateAllow(
-      loadAllow(ALLOW_TEXT),
-      diskSource(root),
-      trackedFiles(root),
-      BLOCKED,
-    );
-
-    expect(problems).toEqual([]);
+    expect(
+      scan(diskSource(root), paths, defaultRules(), BLOCKED, allow).map(
+        formatFinding,
+      ),
+    ).toEqual([]);
+    expect(validateAllow(allow, diskSource(root), paths, BLOCKED)).toEqual([]);
   });
 
   it("TestTreeScanWorksInLinkedWorktree: a linked worktree of a fixture repository has the main checkout's findings", () => {
@@ -166,7 +160,7 @@ describe("the scanner", () => {
     }
   });
 
-  it("TestScanReportsFindings: an unreadable listed file throws and is never reported clean", () => {
+  it("TestUnreadableListedFileThrows: a listed file the source cannot read is never reported clean", () => {
     expect(() =>
       scan(memorySource({}), ["gone.md"], defaultRules(), BLOCKED, []),
     ).toThrow();
