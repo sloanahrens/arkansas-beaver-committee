@@ -109,8 +109,10 @@ describe("the tracked tree", () => {
       const main = join(base, "main");
       const linked = join(base, "linked");
       mkdirSync(main);
+      mkdirSync(join(main, "nested"));
       git(main, ["init", "-q", "-b", "main"]);
-      writeFileSync(join(main, "notes.md"), `see ${NAME} here\n`);
+      writeFileSync(join(main, "package.json"), "{}\n");
+      writeFileSync(join(main, "nested", "notes.md"), `see ${NAME} here\n`);
       writeFileSync(join(main, "clean.md"), "nothing to report\n");
       git(main, ["add", "-A"]);
       git(main, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture"]);
@@ -118,10 +120,14 @@ describe("the tracked tree", () => {
 
       // A linked worktree's .git is a file; the scan must not need a directory.
       expect(statSync(join(linked, ".git")).isFile()).toBe(true);
+      // findRepoRoot runs inside the linked worktree and finds that worktree's
+      // own root, which it locates by package.json rather than by .git.
+      const root = findRepoRoot(join(linked, "nested"));
+      expect(root).toBe(linked);
       const fromMain = scanTree(main, defaultRules(), BLOCKED, []);
-      const fromLinked = scanTree(linked, defaultRules(), BLOCKED, []);
+      const fromLinked = scanTree(root, defaultRules(), BLOCKED, []);
 
-      expect(fromMain.map(formatFinding)).toEqual(["notes.md:1: blocked-word"]);
+      expect(fromMain.map(formatFinding)).toEqual(["nested/notes.md:1: blocked-word"]);
       expect(fromLinked).toEqual(fromMain);
     } finally {
       rmSync(base, { recursive: true, force: true });
@@ -180,25 +186,48 @@ describe("the scanner", () => {
     expect(scanText(text).map((f) => f.rule)).toEqual(rules);
   });
 
-  it("TestBlockedWordsWholeWord: two names on one line are one finding for that line", () => {
+  it("TestTwoBlockedWordsOnOneLineAreOneFinding: two names on one line are one finding for that line", () => {
     expect(scanText(`${NAME.toUpperCase()} ${NAME}`).map((f) => f.line)).toEqual([1]);
   });
 
+  // A file URL to a home directory is a finding; an ordinary URL's path
+  // segment is not. The fixtures are built from pieces so this file's own
+  // source holds no home path.
+  const FILE_URL_ROWS: Array<{ label: string; text: string; rules: string[] }> = [
+    { label: "a file URL to a macOS user directory is a finding", text: planted("file:///Us", "ers/jdoe/notes.md"), rules: ["home-path"] },
+    { label: "a file URL to a Linux user directory is a finding", text: planted("file:///ho", "me/jdoe/notes.md"), rules: ["home-path"] },
+    { label: "an ordinary URL path segment is not a home path", text: planted("https://example.com/Us", "ers/jdoe/x"), rules: [] },
+  ];
+
+  it.each(FILE_URL_ROWS)("TestHomePathRuleMatchesFileUrls: $label", ({ text, rules }) => {
+    expect(scanText(text).map((f) => f.rule)).toEqual(rules);
+  });
+
   const EXCUSE_HOME_LINE = `cd ${HOME}`;
+  // Line 1 is the excused line; line 2 is clean, so a row can cite a real line
+  // where the rule does not fire.
+  const EXCUSE_FILE = `${EXCUSE_HOME_LINE}\nplain\n`;
+  const HOME_EXCUSE: AllowEntry = {
+    path: "f.txt",
+    rule: "home-path",
+    lineSha256: hashLine(EXCUSE_HOME_LINE),
+    reason: "fixture",
+    evidence: "f.txt:1",
+  };
   const allowRows: Array<{ label: string; entry: AllowEntry; bad: boolean }> = [
     {
-      label: "an excuse with a reason and a line hash is sound",
-      entry: { path: "f.txt", rule: "home-path", lineSha256: hashLine(EXCUSE_HOME_LINE), reason: "fixture" },
+      label: "an excuse with a reason, a line hash and evidence is sound",
+      entry: HOME_EXCUSE,
       bad: false,
     },
     {
       label: "an empty reason is refused",
-      entry: { path: "f.txt", rule: "home-path", lineSha256: hashLine(EXCUSE_HOME_LINE), reason: "" },
+      entry: { ...HOME_EXCUSE, reason: "" },
       bad: true,
     },
     {
       label: "an empty path is refused",
-      entry: { path: "", rule: "home-path", lineSha256: hashLine(EXCUSE_HOME_LINE), reason: "fixture" },
+      entry: { ...HOME_EXCUSE, path: "" },
       bad: true,
     },
     {
@@ -208,37 +237,84 @@ describe("the scanner", () => {
     },
     {
       label: "a file-scoped excuse for a home path is refused",
-      entry: { path: "f.txt", rule: "home-path", lineSha256: "", reason: "fixture" },
+      entry: { ...HOME_EXCUSE, lineSha256: "" },
       bad: true,
     },
     {
       label: "a stale line hash is refused",
-      entry: { path: "f.txt", rule: "home-path", lineSha256: hashLine("no longer there"), reason: "fixture" },
+      entry: { ...HOME_EXCUSE, lineSha256: hashLine("no longer there") },
+      bad: true,
+    },
+    {
+      label: "evidence numbered at a line where the rule does not fire is refused",
+      entry: { ...HOME_EXCUSE, evidence: "f.txt:2" },
+      bad: true,
+    },
+    {
+      label: "evidence naming another file is refused",
+      entry: { ...HOME_EXCUSE, evidence: "other.txt:1" },
+      bad: true,
+    },
+    {
+      label: "evidence that is not a path and a line is refused",
+      entry: { ...HOME_EXCUSE, evidence: "see the workflow" },
       bad: true,
     },
   ];
 
   it.each(allowRows)("TestAllowlistIsValid: $label", ({ entry, bad }) => {
+    // other.txt holds the same excused line, so evidence that names it would
+    // be accepted by the line-hash check alone; only the file check refuses it.
     const problems = validateAllow(
       [entry],
-      memorySource({ "f.txt": `${EXCUSE_HOME_LINE}\n` }),
-      ["f.txt"],
+      memorySource({ "f.txt": EXCUSE_FILE, "other.txt": EXCUSE_FILE }),
+      ["f.txt", "other.txt"],
       BLOCKED,
     );
 
     expect(problems.length > 0, problems.join("; ")).toBe(bad);
   });
 
-  it("TestAllowlistIsValid: a line-hash excuse clears its finding and nothing else on the file", () => {
+  it("TestLineExcuseClearsOnlyItsLine: a line-hash excuse clears its finding and nothing else on the file", () => {
     const text = `${EXCUSE_HOME_LINE}\ncd ${HOME}2\n`;
     const entry: AllowEntry = {
       path: "f.txt",
       rule: "home-path",
       lineSha256: hashLine(EXCUSE_HOME_LINE),
       reason: "fixture",
+      evidence: "f.txt:1",
     };
 
     expect(scanText(text, [entry]).map((f) => f.line)).toEqual([2]);
+  });
+
+  it("TestAllowRowsCarryEvidence: a home-path row without evidence is refused, and every shipped home-path row names its file and line", () => {
+    const withoutEvidence: AllowEntry = {
+      path: "f.txt",
+      rule: "home-path",
+      lineSha256: hashLine(EXCUSE_HOME_LINE),
+      reason: "fixture",
+    };
+    expect(
+      validateAllow(
+        [withoutEvidence],
+        memorySource({ "f.txt": EXCUSE_FILE }),
+        ["f.txt"],
+        BLOCKED,
+      ),
+    ).not.toEqual([]);
+
+    // The shipped rows are checked against their own text here; the tree guard
+    // confirms each evidence line is one where the rule fires in this checkout.
+    const homeRows = loadAllow(ALLOW_TEXT).filter((e) => e.rule === "home-path");
+    expect(homeRows.length).toBeGreaterThan(0);
+    for (const row of homeRows) {
+      const evidence = row.evidence ?? "";
+      const colon = evidence.lastIndexOf(":");
+      expect(colon, `${row.path}: a home-path row needs evidence as path:line`).toBeGreaterThan(0);
+      expect(evidence.slice(0, colon)).toBe(row.path);
+      expect(evidence.slice(colon + 1)).toMatch(/^[1-9]\d*$/);
+    }
   });
 
   it("TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere: the rule must still fire on the excused line", () => {
@@ -308,7 +384,7 @@ describe("the scanner", () => {
     },
   );
 
-  it("TestLineExcuseCoversOnlyTheHandle: the handle excuse is the handle's hash", () => {
+  it("TestHandleWordHashIsTheHandlesHash: the handle excuse is the handle's hash", () => {
     expect(HANDLE_WORD_HASH).toBe(hashWord(HANDLE));
   });
 
@@ -326,7 +402,7 @@ describe("the scanner", () => {
     expect(findings).toEqual([{ path: "img/logo.png", line: 0, rule: "binary-file" }]);
   });
 
-  it("TestTrackedBinaryIsAFinding: a path-only excuse with a reason clears the binary", () => {
+  it("TestBinaryPathExcuseClearsTheBinary: a path-only excuse with a reason clears the binary", () => {
     const entry: AllowEntry = {
       path: "img/logo.png",
       rule: "binary-file",
@@ -339,7 +415,7 @@ describe("the scanner", () => {
     expect(validateAllow([entry], fsys, ["img/logo.png"], BLOCKED)).toEqual([]);
   });
 
-  it("TestTrackedBinaryIsAFinding: a binary excuse that names a line hash is refused", () => {
+  it("TestBinaryExcuseNamingALineHashIsRefused: a binary excuse that names a line hash is refused", () => {
     const entry: AllowEntry = {
       path: "img/logo.png",
       rule: "binary-file",

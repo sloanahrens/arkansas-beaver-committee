@@ -12,7 +12,9 @@
  * Excuses are line-scoped. An allowlist entry is (path, rule, SHA-256 of the
  * exact line content, reason); a binary-file entry is path-only, because a
  * binary has no lines to hash. A blocked-word or home-path excuse can never
- * cover a whole file.
+ * cover a whole file. A home-path excuse also carries an evidence field naming
+ * the file and line that holds the path, as path:line: a reason that only
+ * describes where the path comes from is the author's word, not evidence.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -53,6 +55,12 @@ export interface AllowEntry {
   lineSha256: string;
   /** Why the match is not the operator's name, email or home. Never empty. */
   reason: string;
+  /**
+   * The file and line that holds the excused text, as path:line. Required for
+   * a home-path entry and refused when it names a line where the rule does not
+   * fire; unused by the other rules.
+   */
+  evidence?: string;
 }
 
 /**
@@ -128,21 +136,24 @@ export function loadBlocked(text: string): Set<string> {
 
 /**
  * Parses allow.tsv: four tab-separated columns per row (path, rule, line
- * SHA-256, reason), with blank lines and `#` comments allowed. Content is
- * checked by validateAllow, not here, so a bad row is reported with the rest.
+ * SHA-256, reason) and an optional fifth (evidence), with blank lines and `#`
+ * comments allowed. Content is checked by validateAllow, not here, so a bad row
+ * is reported with the rest.
  */
 export function loadAllow(text: string): AllowEntry[] {
   const out: AllowEntry[] = [];
   text.split("\n").forEach((raw, i) => {
     if (raw.trim() === "" || raw.startsWith("#")) return;
     const cols = raw.split("\t");
-    if (cols.length !== 4) {
+    if (cols.length !== 4 && cols.length !== 5) {
       throw new Error(
-        `allow.tsv line ${i + 1}: want 4 tab-separated columns: path, rule, line sha256, reason`,
+        `allow.tsv line ${i + 1}: want 4 tab-separated columns: path, rule, line sha256, reason (and optionally a fifth, evidence)`,
       );
     }
-    const [path, rule, lineSha256, reason] = cols;
-    out.push({ path, rule: rule as Rule, lineSha256, reason });
+    const [path, rule, lineSha256, reason, evidence] = cols;
+    const entry: AllowEntry = { path, rule: rule as Rule, lineSha256, reason };
+    if (evidence !== undefined) entry.evidence = evidence;
+    out.push(entry);
   });
   return out;
 }
@@ -150,8 +161,13 @@ export function loadAllow(text: string): AllowEntry[] {
 /** A word is a maximal run of letters and digits; everything else separates. */
 const WORD = /[\p{L}\p{Nd}]+/gu;
 
-/** A home directory: /Users/<name> or /home/<name>, not a segment of a URL. */
-const HOME_PATH = /(?<![\w./:-])\/(?:Users|home)\/[\w.-]+/;
+/**
+ * A home directory: /Users/<name> or /home/<name>. A path segment of an
+ * ordinary URL is not one (`https://host/Users/x`), but a file URL is:
+ * `file:///Users/<name>` and `file:///home/<name>` are findings.
+ */
+const HOME_PATH =
+  /(?:file:\/\/\/|(?<![\w./:-])\/)(?:Users|home)\/[\w.-]+/;
 
 /**
  * An email-shaped string: a local part, an @, and a dotted domain whose last
@@ -312,8 +328,9 @@ export function scan(
  * array means the allowlist is sound. Refused: an empty reason, an empty path
  * (it would excuse the rule everywhere), any text-rule excuse that is not one
  * line's SHA-256 (a file-scoped excuse), a binary-file excuse that names a
- * hash, and an excuse that matches no tracked line where its rule fires
- * (stale).
+ * hash, an excuse that matches no tracked line where its rule fires (stale),
+ * and a home-path excuse with no evidence or with evidence that names no line
+ * where its rule fires with that line hash.
  */
 export function validateAllow(
   allow: readonly AllowEntry[],
@@ -353,6 +370,35 @@ export function validateAllow(
       problems.push(
         `${at}: matches no tracked line where its rule fires (stale or misplaced)`,
       );
+    }
+    if (e.rule === "home-path") {
+      const evidence = (e.evidence ?? "").trim();
+      if (evidence === "") {
+        problems.push(
+          `${at}: a home-path excuse needs evidence naming the file and line that holds the path`,
+        );
+      } else {
+        const colon = evidence.lastIndexOf(":");
+        const file = colon > 0 ? evidence.slice(0, colon) : "";
+        const line = colon > 0 ? evidence.slice(colon + 1) : "";
+        if (!/^[1-9]\d*$/.test(line)) {
+          problems.push(`${at}: evidence must be a path and a line, as path:line`);
+        } else if (file !== e.path) {
+          problems.push(`${at}: evidence names another file than the excused path`);
+        } else if (
+          !raws.some(
+            (r) =>
+              r.path === file &&
+              r.line === Number(line) &&
+              r.rule === e.rule &&
+              r.lineSha256 === key,
+          )
+        ) {
+          problems.push(
+            `${at}: evidence names no line where this rule fires with this line hash`,
+          );
+        }
+      }
     }
   });
   return problems;
