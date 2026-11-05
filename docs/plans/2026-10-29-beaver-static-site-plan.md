@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Each task below is one Gas Town bead. File it in the rig named on the task, shaped as the task's fields say, run `gt spec lint <id>` right after `bd create`, and let the spec dispatcher sling it. Do not run `make gate` as a polecat and do not put it in an acceptance box. Steps use checkbox syntax for tracking.
 
-**Goal:** Serve the Arkansas Beaver Committee site as static files on Firebase Hosting (two sites, staging and prod) through the existing release bot, with Cloud Run torn down after Sloan verifies prod.
+**Goal:** Serve the Arkansas Beaver Committee site as static files on Firebase Hosting (two sites, staging and prod) through the existing release bot, with Cloud Run torn down after the operator verifies prod.
 
 **Architecture:** A third manifest platform, `static`, beside `cloudrun` and `kubernetes`. Pulumi creates one Hosting site per environment; Go `release static` subcommands publish, promote and verify content over the Hosting REST API. Workflows keep the same jobs and statuses, so the release bot is unchanged.
 
@@ -131,7 +131,7 @@ Start order for the dispatcher: D1, D3, D6, B2 (independent), then D2 (the list-
 
 - **Goal:** A static app's deployer role holds a reviewed permission list for Firebase Hosting and nothing of Cloud Run's.
 - **Constraints:** Add `deployerStaticPermissions` and `DeployerStaticPermissions()` (a fresh sorted slice, like its siblings) and a golden ceiling file in the format `ParseDeployerCeiling` reads. `CreateDeployerRole` picks it when `m.IsStatic()` (D1). The list contains only the `firebasehosting.*` permissions the Hosting REST calls in D3 to D5 and the Pulumi Hosting site resource need, read from the REST reference and the provider docs; each line is annotated with the call that needs it. It must contain no entry in `ForbiddenDeployerPermissions()`. The Cloud Run and cluster lists do not change.
-- **Out of scope:** Applying anything to a project; the approval step. The bead comment carries the full list for Sloan's approval (operator step O1).
+- **Out of scope:** Applying anything to a project; the approval step. The bead comment carries the full list for the operator's approval (operator step O1).
 - **Gate:** `go test ./internal/gcp/...`
 - **Size:** 20 minutes.
 - **Acceptance:**
@@ -446,18 +446,18 @@ Start order for the dispatcher: D1, D3, D6, B2 (independent), then D2 (the list-
 
 ## Operator steps (not beads for polecats)
 
-These need your credentials, a human gesture or a grant window. Nobody but the operator runs them, and the overseer tells goose when each is done. Sloan approves O1 by a comment on the migration's handoff bead (`gt-goose`) before anything below it.
+These need your credentials, a human gesture or a grant window. Nobody but the operator runs them, and the overseer tells goose when each is done. The operator approves O1 by a comment on the migration's handoff bead (`gt-goose`) before anything below it.
 
 | # | Step | Exact content | Gate |
 |---|---|---|---|
-| O1 | Approve the grants | The list that the D2 bead writes as a bead comment (full `DeployerStaticPermissions()`; D2 has not landed, so that comment does not exist yet, and this row is blocked until it does), the two APIs `firebasehosting.googleapis.com` and `firebase.googleapis.com`, nothing else. One rule for every API beyond the two: an API is acceptable only if Sloan's approval comment on `gt-goose` lists it, or the patrol's dependency-API allowlist lists it. That allowlist lives in the devops rig, which this rig cannot read and which does not exist in this repo, so the operator names its path on `gt-goose` before O3 runs. Any other API is an extra and is settled under O3. | Sloan's comment on `gt-goose` |
+| O1 | Approve the grants | The list that the D2 bead writes as a bead comment (full `DeployerStaticPermissions()`; D2 has not landed, so that comment does not exist yet, and this row is blocked until it does), the two APIs `firebasehosting.googleapis.com` and `firebase.googleapis.com`, nothing else. One rule for every API beyond the two: an API is acceptable only if the operator's approval comment on `gt-goose` lists it, or the patrol's dependency-API allowlist lists it. That allowlist lives in the devops rig, which this rig cannot read and which does not exist in this repo, so the operator names its path on `gt-goose` before O3 runs. Any other API is an extra and is settled under O3. | The operator's comment on `gt-goose` |
 | O2 | Publish the devops library | `publish-module.sh` (human, token per run) so beaver's `deploy/go.mod` can pin a version carrying D7. | D7 landed |
 | O3 | Add Firebase to `gt-abc-m4xq` | One time, by API: the Firebase Management API `projects.addFirebase` (v1beta1) on the project, not the console. Known: the 2026-10-30 console add-Firebase step enabled 28 APIs and created `firebase-adminsdk-fbsvc` with `roles/iam.serviceAccountTokenCreator`. Not known: whether the API call makes the same changes. The listings below find out, and no step assumes the API call avoids them. Precondition, before the call, and unverified: the Firebase Terms of Service acceptance is not sourced. The primary docs (the `projects.addFirebase` reference and the add-Firebase guide) could not be read from the polecat session on 2026-10-30 (network egress refused), so this row does not state that a Terms step exists or what it covers. Before the call the operator reads those pages and records on `gt-goose` the page URL and the sentence that says what the call requires, or that the page names no Terms step. If a step is required, the operator accepts it for the Google account that makes the call and records where and by whom. O3 does not run until that comment exists. Before and after the call, read-only listings, names only, pasted in a comment on `gt-goose`: `gcloud services list --enabled --project=gt-abc-m4xq`; `gcloud iam service-accounts list --project=gt-abc-m4xq`; `gcloud projects get-iam-policy gt-abc-m4xq` as role and member names. Run the patrol after the call. An extra (a `firebase-adminsdk-*` account, or an API that O1's rule does not accept) is disabled in groups by a reviewed bead, never forced, each group run on the operator's go at that moment. A service account is deleted only by that bead, on the operator's go. The undelete window is not sourced here either (the GCP service-account docs could not be read on 2026-10-30), so the bead cites that page's window on `gt-goose` before it runs; until a window is cited, deletion is treated as irreversible. That bead lands before O4. | O1 |
 | O4 | Apply the reviewed manifest | A second reviewed manifest entry (or the flip, per spec item 11.2) with `platform: static` and the two APIs; run the bootstrap wizard so the custom role and APIs change. | O1, D1, D2 |
 | O5 | Init the static stacks | `app-init-stacks.sh abc` for staging and prod with the KMS secrets provider. | O4 |
 | O6 | Land the workflows | `update-app-workflows.sh` for beaver with the static templates (B6), inside the window. | D10, D11, O2, B9 |
 | O7 | First release | Close the window (B10). The next landing runs the static staging; the release bot, not a hand tag, releases. Confirm staging, then prod, then `/version.json` on both `*.web.app` URLs. | O5, O6, B5, B8, B10 |
-| O8 | Sloan verifies prod | Sloan opens the prod URL, reads every page, and says go. | O7 |
+| O8 | The operator verifies prod | The operator opens the prod URL, reads every page, and says go. | O7 |
 | O9 | Cutover | Flip `manifests/abc.yaml` to `platform: static`, update `apps/abc.yaml` URLs and `ops/cloud-check.apps`, run `teardown-v*` for the Cloud Run services. | O8 |
 | O10 | Registry cleanup | Remove the Artifact Registry repository after one more release. | O9 |
 

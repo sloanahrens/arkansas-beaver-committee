@@ -10,7 +10,7 @@ Move the Arkansas Beaver Committee site (rig `beaver`, app `abc`, project `gt-ab
 
 The release model stays: a landing deploys staging, the release bot tags a commit whose staging integration job is green, and `deploy.yml` promotes exactly the bytes staging proved to prod. Nobody deploys by hand.
 
-## 2. Decisions already settled (grilling, Sloan approved 2026-10-29)
+## 2. Decisions already settled (grilling, the operator approved 2026-10-29)
 
 | | Decision |
 |---|---|
@@ -20,7 +20,7 @@ The release model stays: a landing deploys staging, the release bot tags a commi
 | Version contract | `version.json` replaces `/api/version`; `GET /` replaces `/api/health`. |
 | Release unit | Staging's exact files are promoted to prod. Nothing is rebuilt between them. |
 | Cutover | Cloud Run prod keeps serving until Firebase prod is verified, then the Cloud Run service is torn down with the `teardown-v*` flow. Changes that would break the live Cloud Run deploy land only inside a cutover window held open by `deploy/OFF` (sections 5 and 8). The release bot is the only releaser. |
-| Credentials | Grants are scoped. The exact permission list is authored by bead dv-nimq and approved by Sloan from that bead's comment (section 9, item 3) before any cloud resource is created. |
+| Credentials | Grants are scoped. The exact permission list is authored by bead dv-nimq and approved by the operator from that bead's comment (section 9, item 3) before any cloud resource is created. |
 | Front door | **Firebase Hosting**, chosen over a GCS bucket plus load balancer. Section 3 gives the reason. |
 | Domain | Tabled (dv-bnm0). Not part of this work. |
 
@@ -99,16 +99,16 @@ Release tag (`deploy.yml`): build at the tag -> publish to staging -> verify -> 
 3. **Open the window.** A bead lands `deploy/OFF`.
 4. **Inside the window, in order:** the export-switch bead (section 5, item 4); the static `deploy/` program (item 5); the operator lands the static workflows (`update-app-workflows`).
 5. **Close the window.** A bead removes `deploy/OFF`. The next landing runs the static `staging.yml`; the release bot then releases, and `deploy.yml` publishes to the prod site. The docs bead (item 6) can be that landing.
-6. **Verify.** Sloan opens the Firebase prod URL and reads every page.
+6. **Verify.** The operator opens the Firebase prod URL and reads every page.
 7. **Cut over.** Only then: flip `manifests/abc.yaml` to `platform: static`, update `apps/abc.yaml` URLs and `ops/cloud-check.apps`, run `teardown-v*` for the Cloud Run services; then the cleanup bead (item 7); the Artifact Registry repository goes after one more release.
 8. **If verification fails,** revert the window beads and remove `deploy/OFF`: the Cloud Run flow resumes, and its prod never stopped.
 ## 9. Credentials and grants (operator-owned)
 
-Nothing here is run by a polecat or by goose. The plan lists these for Sloan to approve in a bead comment before any cloud resource exists:
+Nothing here is run by a polecat or by goose. The plan lists these for the operator to approve in a bead comment before any cloud resource exists:
 
-1. Add Firebase to `gt-abc-m4xq` by the Firebase Management API `projects.addFirebase` (v1beta1), a one-time operator step, not the console. Plan O3 holds the steps, the listings, the Terms precondition and the extras rule; this item does not repeat them. The console's add-Firebase step enabled 28 APIs and created `firebase-adminsdk-fbsvc` on 2026-10-30; whether the API call does the same is not known. Dependency APIs follow the same rule as plan O1: an API is acceptable only if Sloan's approval comment on `gt-goose` lists it, or the patrol's dependency-API allowlist lists it. That allowlist lives in the devops rig, which this rig cannot read and which does not exist in this repo, so the operator names its path on `gt-goose` before O3 runs. Any other API, and any `firebase-adminsdk-*` account, is an extra, settled under plan O3 before the manifest is applied (plan O4): disabled in groups by a reviewed bead, never forced, each group on the operator's go.
+1. Add Firebase to `gt-abc-m4xq` by the Firebase Management API `projects.addFirebase` (v1beta1), a one-time operator step, not the console. Plan O3 holds the steps, the listings, the Terms precondition and the extras rule; this item does not repeat them. The console's add-Firebase step enabled 28 APIs and created `firebase-adminsdk-fbsvc` on 2026-10-30; whether the API call does the same is not known. Dependency APIs follow the same rule as plan O1: an API is acceptable only if the operator's approval comment on `gt-goose` lists it, or the patrol's dependency-API allowlist lists it. That allowlist lives in the devops rig, which this rig cannot read and which does not exist in this repo, so the operator names its path on `gt-goose` before O3 runs. Any other API, and any `firebase-adminsdk-*` account, is an extra, settled under plan O3 before the manifest is applied (plan O4): disabled in groups by a reviewed bead, never forced, each group on the operator's go.
 2. Manifest APIs: add `firebasehosting.googleapis.com` and `firebase.googleapis.com`. This is a reviewed security decision, as the manifest header says.
-3. IAM: no predefined role. `deployer-abc` holds the custom role `gtDeployerRun`, whose permissions are a reviewed ceiling (`internal/gcp/iam.go`, with a golden ceiling file and a forbidden-permissions list); a kubernetes app already gets its own list. A static app gets a third, `DeployerStaticPermissions()`, holding only the `firebasehosting.sites.*`, `versions.*` and `releases.*` permissions the Pulumi site resource and the release subcommands call, and nothing of Cloud Run's. The bead that writes the list puts it in a bead comment, and Sloan approves that exact list before bootstrap applies it.
+3. IAM: no predefined role. `deployer-abc` holds the custom role `gtDeployerRun`, whose permissions are a reviewed ceiling (`internal/gcp/iam.go`, with a golden ceiling file and a forbidden-permissions list); a kubernetes app already gets its own list. A static app gets a third, `DeployerStaticPermissions()`, holding only the `firebasehosting.sites.*`, `versions.*` and `releases.*` permissions the Pulumi site resource and the release subcommands call, and nothing of Cloud Run's. The bead that writes the list puts it in a bead comment, and the operator approves that exact list before bootstrap applies it.
 4. Two Hosting sites with explicit IDs, created by the Pulumi stack, not by hand. IDs are globally unique; the suffix is chosen at plan time.
 5. Stacks initialised for the `static` project (`init_stack`, which is operator-run) and the deploy runner's repo allowlist unchanged.
 
@@ -125,10 +125,10 @@ Nothing here is run by a polecat or by goose. The plan lists these for Sloan to 
 1. **`sites.releases` was not read.** The release call and `versionName` need confirming from https://firebase.google.com/docs/reference/hosting/rest before bead D2 pins them.
 2. **Manifest flip timing.** `manifests/abc.yaml` cannot say both `cloudrun` and `static`. The parallel run needs either a second manifest entry for the static sites or the flip to happen at cutover with the Cloud Run teardown in the same step. The first devops bead settles it with the overseer.
 3. **Release bot and statuses.** Believed unchanged; to be confirmed by reading `pkg/releasebot/decide.go`.
-4. **Exact permission list.** The static deployer role is a custom-role permission list (section 9, item 3). Which permissions the Pulumi Hosting site resource and the Hosting REST calls need is read from the provider and the REST reference in the bead that writes the list, and stated in full for Sloan's approval. The provider is pulumi-gcp v9.37.1 (devops `go.mod`); whether it exposes a Hosting site resource is checked in that bead.
+4. **Exact permission list.** The static deployer role is a custom-role permission list (section 9, item 3). Which permissions the Pulumi Hosting site resource and the Hosting REST calls need is read from the provider and the REST reference in the bead that writes the list, and stated in full for the operator's approval. The provider is pulumi-gcp v9.37.1 (devops `go.mod`); whether it exposes a Hosting site resource is checked in that bead.
 5. **Dunlin's port: resolved.** All dv-fec7 release subcommand beads are closed and none is open on those files (dunlin, 2026-10-29). The static subcommands land in new files; only the one-line `main.go` edit is shared, and it is its own bead (section 6, item 4). Re-check for an open bead on `main.go` when that bead is filed.
 6. **Spark limits.** 360 MB a day is plenty for six pages, and exceeding it falls back to Blaze billing only if the project is upgraded. The patrol's budget alert stays at $5.
-7. **Contact form: launch blocker, carried over unchanged.** The page still says "submitted" and sends nothing (bv-1j8, deferred, needs your real contact details). It blocks a real launch and the custom domain (dv-bnm0), not this migration. The static site must not be announced, and the domain must not be pointed at it, until bv-1j8 is settled. Sloan sees the stub when he verifies prod (section 8, step 6).
+7. **Contact form: launch blocker, carried over unchanged.** The page still says "submitted" and sends nothing (bv-1j8, deferred, needs your real contact details). It blocks a real launch and the custom domain (dv-bnm0), not this migration. The static site must not be announced, and the domain must not be pointed at it, until bv-1j8 is settled. The operator sees the stub when they verify prod (section 8, step 6).
 8. **Domain.** A custom domain on Firebase Hosting needs DNS records and ownership verification; that work belongs to dv-bnm0 after this one.
 
 ## 12. Out of scope
