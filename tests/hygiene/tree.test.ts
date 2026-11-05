@@ -56,6 +56,11 @@ const HOME = ["/Us", "ers/", "jdoe"].join("");
 /** A personal address, in pieces, for a fixture line. */
 const MAIL = ["jdoe", "@", "gmail", ".com"].join("");
 
+/** Joins fixture pieces, so no source line of this file forms an address. */
+function planted(a: string, b: string): string {
+  return a + b;
+}
+
 function scanText(text: string, allow: AllowEntry[] = []) {
   return scan(
     memorySource({ "f.txt": text }),
@@ -242,9 +247,25 @@ describe("the scanner", () => {
     expect(scanText(text, [entry]).map((f) => f.line)).toEqual([2]);
   });
 
+  it("TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere: the rule must still fire on the excused line", () => {
+    // The line was an address when the excuse was written; it is now a
+    // placeholder, and the row outlived the reason it had. The hash still
+    // matches a line in the file, so only the rule check can refuse it.
+    const fixed = planted("write user", "@example.com");
+    const entry: AllowEntry = {
+      path: "f.txt",
+      rule: "email",
+      lineSha256: hashLine(fixed),
+      reason: "was a personal address",
+    };
+    const fsys = memorySource({ "f.txt": `${fixed}\n` });
+
+    expect(validateAllow([entry], fsys, ["f.txt"], BLOCKED)).not.toEqual([]);
+  });
+
   const HANDLE_ROWS: Array<{ label: string; text: string; rules: string[] }> = [
     { label: "the handle alone on a github.com/ line is excused", text: `github.com/${HANDLE}/beaver`, rules: [] },
-    { label: "the handle alone on a git@github.com: line is excused", text: `git@github.com:${HANDLE}/beaver.git`, rules: [] },
+    { label: "the handle alone on an ssh clone line is excused", text: planted("git", `@github.com:${HANDLE}/beaver.git`), rules: [] },
     { label: "a name beside the handle is still a finding", text: `github.com/${HANDLE} ${NAME}`, rules: ["blocked-word"] },
     { label: "an email beside the handle is still a finding", text: `github.com/${HANDLE} ${MAIL}`, rules: ["email"] },
     { label: "a home path beside the handle is still a finding", text: `github.com/${HANDLE} ${HOME}`, rules: ["home-path"] },
@@ -255,16 +276,43 @@ describe("the scanner", () => {
     expect(scanText(text).map((f) => f.rule)).toEqual(rules);
   });
 
-  const EMAIL_ROWS: Array<{ label: string; text: string; rules: string[] }> = [
-    { label: "an example. domain is a placeholder", text: "write user@example.com", rules: [] },
-    { label: "a .test domain is a placeholder", text: "write user@mail.test", rules: [] },
-    { label: "a .invalid domain is a placeholder", text: "write user@mail.invalid", rules: [] },
+  // The address shapes: each placeholder domain is no finding, every
+  // lookalike is a finding, and an address followed by a colon in prose is a
+  // finding unless it is an ssh remote with a path right after the colon.
+  const ADDRESS_ROWS: Array<{ label: string; text: string; rules: string[] }> = [
+    { label: "example.com is a placeholder", text: planted("write user", "@example.com"), rules: [] },
+    { label: "example.org is a placeholder", text: planted("write user", "@example.org"), rules: [] },
+    { label: "example.net is a placeholder", text: planted("write user", "@example.net"), rules: [] },
+    { label: "a subdomain of example.com is a placeholder", text: planted("write user", "@mail.example.com"), rules: [] },
+    { label: "a .test domain is a placeholder", text: planted("write user", "@mail.test"), rules: [] },
+    { label: "a .invalid domain is a placeholder", text: planted("write user", "@mail.invalid"), rules: [] },
+    { label: "a .example domain is a placeholder", text: planted("write user", "@mail.example"), rules: [] },
+    { label: "a .localhost domain is a placeholder", text: planted("write user", "@agent.localhost"), rules: [] },
+    { label: "a gastown.local address is a placeholder", text: planted("write agent", "@gastown.local"), rules: [] },
+    { label: "a subdomain of gastown.local is a placeholder", text: planted("write agent", "@beaver.gastown.local"), rules: [] },
+    { label: "an ssh remote with a relative path after the colon is no address", text: planted("clone git", "@github.com:org/repo.git"), rules: [] },
+    { label: "an ssh remote with an absolute path after the colon is no address", text: planted("clone git", "@github.com:/srv/repo.git"), rules: [] },
+    { label: "notexample.com is not example.com", text: planted("write user", "@notexample.com"), rules: ["email"] },
+    { label: "example.com.evil.io is not example.com", text: planted("write user", "@example.com.evil.io"), rules: ["email"] },
+    { label: "example.com-x.io is not example.com", text: planted("write user", "@example.com-x.io"), rules: ["email"] },
+    { label: "x.invalid.io is not .invalid", text: planted("write user", "@x.invalid.io"), rules: ["email"] },
+    { label: "testing.io is not .test", text: planted("write user", "@testing.io"), rules: ["email"] },
+    { label: "a last label that starts with a letter is an address even with digits", text: planted("write user", "@foo.c0m"), rules: ["email"] },
     { label: "a real domain is a finding", text: `write ${MAIL}`, rules: ["email"] },
+    { label: "gitx@ is not an ssh remote", text: planted("clone gitx", "@github.com:org/repo.git"), rules: ["email"] },
+    { label: "xgit@ is not an ssh remote", text: planted("clone xgit", "@github.com:org/repo.git"), rules: ["email"] },
+    { label: "writer@ is not an ssh remote", text: planted("clone writer", "@github.com:org/repo.git"), rules: ["email"] },
+    { label: "an address followed by a colon and prose is a finding", text: planted("clone git", "@github.com: see the readme"), rules: ["email"] },
+    { label: "a writer address followed by a colon in prose is a finding", text: planted("write writer", "@real-domain.io: hello"), rules: ["email"] },
+    { label: "credentials in a URL are not an address", text: planted("fetch user:password", "@127.0.0.1"), rules: [] },
   ];
 
-  it.each(EMAIL_ROWS)("TestEmailShapeExemptsReservedDomains: $label", ({ text, rules }) => {
-    expect(scanText(text).map((f) => f.rule)).toEqual(rules);
-  });
+  it.each(ADDRESS_ROWS)(
+    "TestAnAddressFollowedByAColonInProseIsAFinding: $label",
+    ({ text, rules }) => {
+      expect(scanText(text).map((f) => f.rule)).toEqual(rules);
+    },
+  );
 
   it("TestLineExcuseCoversOnlyTheHandle: the handle excuse is the handle's hash", () => {
     expect(HANDLE_WORD_HASH).toBe(hashWord(HANDLE));

@@ -97,10 +97,11 @@ export function hashWord(word: string): string {
 
 /**
  * The operator's GitHub account name, as the hash of its word. A line that
- * holds github.com/ or git@github.com: excuses this one word and nothing else
- * on the line: a name, an email or a home path beside it is still a finding.
- * Reason: the repository URL names this account, and a URL that loses it does
- * not link to the repository (class 3: an address, not prose).
+ * holds a repository URL (github.com/, or an scp-style git clone address with
+ * a path right after the colon) excuses this one word and nothing else on the
+ * line: a name, an email or a home path beside it is still a finding. Reason:
+ * the repository URL names this account, and a URL that loses it does not link
+ * to the repository (class 3: an address, not prose).
  */
 export const HANDLE_WORD_HASH =
   "e935640741692c6145bec1cafb0069a99f90baa514bf2e3be6b0ce0c0836550c";
@@ -152,16 +153,55 @@ const WORD = /[\p{L}\p{Nd}]+/gu;
 /** A home directory: /Users/<name> or /home/<name>, not a segment of a URL. */
 const HOME_PATH = /(?<![\w./:-])\/(?:Users|home)\/[\w.-]+/;
 
-/** An email-shaped string: a local part, an @, and a dotted domain. */
-const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
+/**
+ * An email-shaped string: a local part, an @, and a dotted domain whose last
+ * label starts with a letter. `user:password@127.0.0.1` is not one, because
+ * its last label is a digit.
+ */
+const EMAIL =
+  /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z][A-Za-z0-9-]*)/g;
 
-/** The reserved domains an email may use and still be a placeholder. */
+/** Placeholder domains, and the domains town agents use. */
+const RESERVED_DOMAINS = [
+  "example.com",
+  "example.org",
+  "example.net",
+  "gastown.local",
+];
+
+/** A reserved last label: any domain ending in one of these is a placeholder. */
+const RESERVED_LAST_LABELS = new Set(["invalid", "example", "test", "localhost"]);
+
+/**
+ * True when an email domain is a placeholder. The reserved names are matched
+ * on WHOLE LABELS, so their subdomains are placeholders and lookalikes
+ * (`notexample.com`, `example.com.evil.io`, `example.com-x.io`, `x.invalid.io`,
+ * `testing.io`) are not. The domain is lower-case here.
+ */
 function isReservedDomain(domain: string): boolean {
-  return (
-    domain.startsWith("example.") ||
-    domain.endsWith(".test") ||
-    domain.endsWith(".invalid")
+  const labels = domain.split(".");
+  if (RESERVED_LAST_LABELS.has(labels[labels.length - 1])) return true;
+  return RESERVED_DOMAINS.some(
+    (base) => domain === base || domain.endsWith(`.${base}`),
   );
+}
+
+/**
+ * True when a match is the scp-style address of a repository, not a mailbox:
+ * the user is exactly `git` AND a path character (anything but whitespace)
+ * comes right after the colon. `gitx@`, `xgit@` and `writer@` forms, and
+ * `git@host: prose` (a space after the colon), stay findings, and so does a
+ * `git@host:` at the end of a line.
+ */
+function isSshRemote(text: string, match: RegExpMatchArray): boolean {
+  const start = match.index ?? 0;
+  const address = match[0];
+  if (address.slice(0, address.indexOf("@")).toLowerCase() !== "git") {
+    return false;
+  }
+  if (text[start + address.length] !== ":") return false;
+  const after = text[start + address.length + 1];
+  return after !== undefined && !/\s/.test(after);
 }
 
 function hasBlockedWord(text: string, blocked: ReadonlySet<string>): boolean {
@@ -177,12 +217,7 @@ function hasBlockedWord(text: string, blocked: ReadonlySet<string>): boolean {
 
 function hasOperatorEmail(text: string): boolean {
   for (const m of text.matchAll(EMAIL)) {
-    const address = m[0];
-    const local = address.slice(0, address.indexOf("@")).toLowerCase();
-    // git@host: is the scp-style clone address of a repository, not a mailbox.
-    if (local === "git" && text[(m.index ?? 0) + address.length] === ":") {
-      continue;
-    }
+    if (isSshRemote(text, m)) continue;
     if (isReservedDomain(m[1].toLowerCase())) continue;
     return true;
   }
