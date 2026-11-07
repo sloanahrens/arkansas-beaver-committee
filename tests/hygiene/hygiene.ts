@@ -6,15 +6,20 @@
  * file holding a NUL byte is a binary-file finding, and its content is never
  * scanned.
  *
+ * A tracked path whose name holds a blocked word is one blocked-word finding
+ * for the path, at line 0 (the whole file), whatever the content. It is never
+ * excused, and the printed path masks the word.
+ *
  * A finding names the path, the line and the rule. It never repeats the
  * matched text, so a report cannot leak the name it is looking for.
  *
  * Excuses are line-scoped. An allowlist entry is (path, rule, SHA-256 of the
  * exact line content, reason); a binary-file entry is path-only, because a
  * binary has no lines to hash. A blocked-word or home-path excuse can never
- * cover a whole file. A home-path excuse also carries an evidence field naming
- * the file and line that holds the path, as path:line: a reason that only
- * describes where the path comes from is the author's word, not evidence.
+ * cover a whole file, and a path finding has no excuse at all. A home-path
+ * excuse also carries an evidence field naming the file and line that holds
+ * the path, as path:line: a reason that only describes where the path comes
+ * from is the author's word, not evidence.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -35,7 +40,10 @@ export function defaultRules(): Rule[] {
   return [...ALL_RULES];
 }
 
-/** One reported match. line is 1-based; 0 means the whole file (a binary). */
+/**
+ * One reported match. line is 1-based; 0 means the whole file (a binary, or a
+ * path whose name holds a blocked word). path is masked for the report.
+ */
 export interface Finding {
   path: string;
   line: number;
@@ -231,6 +239,25 @@ function hasBlockedWord(text: string, blocked: ReadonlySet<string>): boolean {
   return false;
 }
 
+/**
+ * True when a tracked path's name holds a blocked word. No handle excuse
+ * applies: the GitHub URL exemption is for a line of text, not a file name.
+ */
+function pathHasBlockedWord(path: string, blocked: ReadonlySet<string>): boolean {
+  for (const [word] of path.matchAll(WORD)) {
+    if (blocked.has(hashWord(word))) return true;
+  }
+  return false;
+}
+
+/** What a blocked word is replaced with in a path a report prints. */
+const MASK = "***";
+
+/** The path with each blocked word masked, so a report never repeats it. */
+function maskPath(path: string, blocked: ReadonlySet<string>): string {
+  return path.replace(WORD, (word) => (blocked.has(hashWord(word)) ? MASK : word));
+}
+
 function hasOperatorEmail(text: string): boolean {
   for (const m of text.matchAll(EMAIL)) {
     if (isSshRemote(text, m)) continue;
@@ -261,12 +288,15 @@ interface RawFinding {
   line: number;
   rule: Rule;
   lineSha256: string;
+  /** False for a path finding: no allowlist entry can excuse it. */
+  excusable: boolean;
 }
 
 /**
- * Every match in one file, before excuses. A binary file yields one
- * binary-file match and is never read as text; a text file yields one match
- * per line and rule.
+ * Every match in one file, before excuses. A path whose name holds a blocked
+ * word yields one blocked-word match at line 0, whatever the content. A binary
+ * file yields one binary-file match and is never read as text; a text file
+ * yields one match per line and rule.
  */
 function rawFindings(
   path: string,
@@ -274,15 +304,19 @@ function rawFindings(
   rules: ReadonlySet<Rule>,
   blocked: ReadonlySet<string>,
 ): RawFinding[] {
-  if (data.includes(0)) {
-    return rules.has("binary-file")
-      ? [{ path, line: 0, rule: "binary-file", lineSha256: "" }]
-      : [];
-  }
   const out: RawFinding[] = [];
+  if (rules.has("blocked-word") && pathHasBlockedWord(path, blocked)) {
+    out.push({ path, line: 0, rule: "blocked-word", lineSha256: "", excusable: false });
+  }
+  if (data.includes(0)) {
+    if (rules.has("binary-file")) {
+      out.push({ path, line: 0, rule: "binary-file", lineSha256: "", excusable: true });
+    }
+    return out;
+  }
   data.toString("utf8").split("\n").forEach((text, i) => {
     for (const rule of lineRules(text, rules, blocked)) {
-      out.push({ path, line: i + 1, rule, lineSha256: hashLine(text) });
+      out.push({ path, line: i + 1, rule, lineSha256: hashLine(text), excusable: true });
     }
   });
   return out;
@@ -295,8 +329,9 @@ function excuseKey(e: AllowEntry): string {
 
 /**
  * Scans the named files and returns every finding that no allowlist entry
- * excuses. An unreadable file throws: the scan fails closed rather than
- * reporting that file as clean.
+ * excuses. A path finding is never excused. Every finding's path is masked, so
+ * no printed or serialised finding repeats a blocked word. An unreadable file
+ * throws: the scan fails closed rather than reporting that file as clean.
  */
 export function scan(
   fsys: FileSource,
@@ -309,14 +344,20 @@ export function scan(
   const findings: Finding[] = [];
   for (const path of paths) {
     for (const raw of rawFindings(path, fsys.read(path), on, blocked)) {
-      const excused = allow.some(
-        (e) =>
-          e.path === raw.path &&
-          e.rule === raw.rule &&
-          excuseKey(e) === raw.lineSha256,
-      );
+      const excused =
+        raw.excusable &&
+        allow.some(
+          (e) =>
+            e.path === raw.path &&
+            e.rule === raw.rule &&
+            excuseKey(e) === raw.lineSha256,
+        );
       if (!excused) {
-        findings.push({ path: raw.path, line: raw.line, rule: raw.rule });
+        findings.push({
+          path: maskPath(raw.path, blocked),
+          line: raw.line,
+          rule: raw.rule,
+        });
       }
     }
   }
@@ -330,7 +371,8 @@ export function scan(
  * line's SHA-256 (a file-scoped excuse), a binary-file excuse that names a
  * hash, an excuse that matches no tracked line where its rule fires (stale),
  * and a home-path excuse with no evidence or with evidence that names no line
- * where its rule fires with that line hash.
+ * where its rule fires with that line hash. A path finding has no line to name,
+ * so no row can match it and every row for one is refused.
  */
 export function validateAllow(
   allow: readonly AllowEntry[],

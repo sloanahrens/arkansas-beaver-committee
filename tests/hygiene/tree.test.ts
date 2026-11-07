@@ -431,4 +431,73 @@ describe("the scanner", () => {
   it("TestAllowFileRejectsMalformedRow: a row without four columns is refused at load", () => {
     expect(() => loadAllow("docs/a.md\thome-path\tonly-three\n")).toThrow(/4 tab-separated/);
   });
+
+  // A tracked path whose name holds a blocked word is one blocked-word finding
+  // for the path, at line 0, whatever the content. The fixtures' content is
+  // clean, so only the path can be the reason for a finding.
+  const CLEAN = "nothing to report\n";
+  const PATH_ROWS: Array<{ label: string; path: string; rules: string[] }> = [
+    { label: "a blocked word in a file name is one finding", path: `docs/${NAME}-notes.md`, rules: ["blocked-word"] },
+    { label: "a blocked word in a directory name is one finding", path: `crew/${NAME}/readme.md`, rules: ["blocked-word"] },
+    { label: "two blocked words in one path are one finding", path: `${NAME}/${NAME.toUpperCase()}.md`, rules: ["blocked-word"] },
+    { label: "a path with no blocked word is no finding", path: "docs/plain.md", rules: [] },
+  ];
+
+  it.each(PATH_ROWS)("TestBlockedWordInPathIsOneFinding: $label", ({ path, rules }) => {
+    const found = scan(memorySource({ [path]: CLEAN }), [path], defaultRules(), BLOCKED, []);
+
+    expect(found.map((f) => f.rule)).toEqual(rules);
+    expect(found.every((f) => f.line === 0)).toBe(true);
+  });
+
+  it("TestBlockedPathIsPrintedMasked: the report masks the word in the path and never repeats it", () => {
+    const path = `docs/${NAME}-notes.md`;
+    const found = scan(memorySource({ [path]: CLEAN }), [path], defaultRules(), BLOCKED, []);
+
+    expect(found.map(formatFinding)).toEqual(["docs/***-notes.md:0: blocked-word"]);
+    expect(JSON.stringify(found)).not.toContain(NAME);
+  });
+
+  it("TestContentFindingUnderBlockedPathIsMasked: a content finding in a blocked-named file prints the path masked", () => {
+    const path = `docs/${NAME}-notes.md`;
+    const found = scan(memorySource({ [path]: `see ${NAME}\n` }), [path], defaultRules(), BLOCKED, []);
+
+    expect(found.map(formatFinding)).toEqual([
+      "docs/***-notes.md:0: blocked-word",
+      "docs/***-notes.md:1: blocked-word",
+    ]);
+  });
+
+  const PATH_EXCUSE_ROWS: Array<{ label: string; entry: AllowEntry }> = [
+    {
+      label: "a row naming the file's line hash does not excuse the path",
+      entry: { path: `docs/${NAME}-notes.md`, rule: "blocked-word", lineSha256: hashLine(CLEAN.trimEnd()), reason: "fixture" },
+    },
+    {
+      label: "a row with an empty hash does not excuse the path",
+      entry: { path: `docs/${NAME}-notes.md`, rule: "blocked-word", lineSha256: "", reason: "fixture" },
+    },
+  ];
+
+  it.each(PATH_EXCUSE_ROWS)("TestAllowRowDoesNotExcusePathFinding: $label", ({ entry }) => {
+    const path = entry.path;
+    const found = scan(memorySource({ [path]: CLEAN }), [path], defaultRules(), BLOCKED, [entry]);
+
+    expect(found.map((f) => f.rule)).toEqual(["blocked-word"]);
+    expect(found.map((f) => f.line)).toEqual([0]);
+  });
+
+  it("TestPathFindingRowIsRefused: validateAllow refuses an allow row for a path finding", () => {
+    const path = `docs/${NAME}-notes.md`;
+    const entry: AllowEntry = {
+      path,
+      rule: "blocked-word",
+      lineSha256: hashLine(CLEAN.trimEnd()),
+      reason: "fixture",
+    };
+
+    expect(
+      validateAllow([entry], memorySource({ [path]: CLEAN }), [path], BLOCKED),
+    ).not.toEqual([]);
+  });
 });
