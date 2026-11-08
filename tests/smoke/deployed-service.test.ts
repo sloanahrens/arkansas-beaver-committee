@@ -100,8 +100,9 @@ async function get(path: string): Promise<Response> {
 
 /**
  * One path, answered or not: a status of any kind is an answer, and a request
- * that gets none is null. The health signal can come from either of two paths,
- * so a 404 on the first must not end the check the way a page's 404 does.
+ * that gets none is null. The health signal is judged on its status, so a
+ * non-2xx must come back as an answer for healthVerdict to name, not end the
+ * check the way a page's error does.
  */
 async function probe(path: string): Promise<Response | null> {
   try {
@@ -125,11 +126,8 @@ describe(`the service at ${target.baseUrl}`, () => {
   });
 
   it("reports a healthy service", async () => {
-    // The health signal is the one answer whose content is a contract as well
-    // as its status -- it is what the deploy watches. A container answers
-    // /api/health, and only that is the signal; a static deployment has no such
-    // route and serves /version.json (healthVerdict says how each kind is held).
-    const verdict = await healthVerdict(probe, target.siteKind);
+    // The health signal is /version.json answering 2xx, the file the build writes.
+    const verdict = await healthVerdict(probe);
     if (!verdict.ok) console.log(`smoke=fail url=${target.baseUrl} reason=${verdict.reason}`);
     expect(verdict.ok, `${target.baseUrl}: ${verdict.reason}`).toBe(true);
   });

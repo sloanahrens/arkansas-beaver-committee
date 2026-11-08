@@ -42,7 +42,7 @@ deploy-check:
 # The integration tier, against a deployment rather than in the gate:
 #   make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]
 # STAGING_URL is the deployment to test and EXPECT_SHA the commit it must
-# report from /api/version. Both are handed to the test run here, by name, so
+# report from /version.json. Both are handed to the test run here, by name, so
 # what the tier reads is one list in one place. A run that names no
 # STAGING_URL fails with a message saying so.
 #
@@ -53,7 +53,7 @@ deploy-check:
 # they are listed -- so a mistyped command fails on that message in a second
 # rather than after npm ci.
 integration: integration-url-check ci-install
-	STAGING_URL="$(STAGING_URL)" EXPECT_SHA="$(EXPECT_SHA)" SITE_KIND="$(SITE_KIND)" npm run test:integration
+	STAGING_URL="$(STAGING_URL)" EXPECT_SHA="$(EXPECT_SHA)" npm run test:integration
 
 # Refuse a run that names no deployment, before the install above runs. The
 # message is the tier's own, byte for byte -- indentation included, which is
@@ -72,9 +72,6 @@ integration-url-check:
 		exit 1; \
 	fi
 
-# SITE_KIND (container by default, or static) is handed to both tiers; the static
-# kind reads version.json and has no health API route.
-#
 # The smoke tier, against a running service rather than a deployment of a known
 # commit:
 #
@@ -94,7 +91,7 @@ integration-url-check:
 # caller that arrives without node_modules is the one that runs this target
 # from a fresh checkout.
 smoke: smoke-url-check ci-install
-	PROD_URL="$(PROD_URL)" SITE_KIND="$(SITE_KIND)" npm run test:smoke
+	PROD_URL="$(PROD_URL)" npm run test:smoke
 
 # Refuse a run that names no service, before the install above runs. The
 # message is the tier's own, byte for byte -- indentation included, which is
@@ -119,14 +116,13 @@ smoke-url-check:
 # It is the integration tier's read-only pass against prod. The tier reads
 # STAGING_URL, so PROD_URL -- the name the deploy system's release workflow
 # hands the URL, as the smoke tier's contract names it -- is passed to it as
-# that variable here. EXPECT_SHA and SITE_KIND go through unchanged for the
-# static kind, whose deployment serves version.json rather than the API routes.
+# that variable here. EXPECT_SHA goes through unchanged.
 #
 # ci-install is a prerequisite for the reason it is on integration and smoke:
 # the caller that arrives without node_modules is the one that runs this target
 # from a fresh checkout.
 integration-prod: integration-prod-url-check ci-install
-	STAGING_URL="$(PROD_URL)" EXPECT_SHA="$(EXPECT_SHA)" SITE_KIND="$(SITE_KIND)" npm run test:integration
+	STAGING_URL="$(PROD_URL)" EXPECT_SHA="$(EXPECT_SHA)" npm run test:integration
 
 # Refuse a run that names no deployment, before the install above runs. The
 # message names PROD_URL, the variable this target's caller sets, rather than

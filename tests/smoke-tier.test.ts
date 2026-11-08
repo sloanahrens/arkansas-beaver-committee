@@ -55,17 +55,15 @@ interface StandIn {
 }
 
 /**
- * Start a stand-in service that answers `status(path)` and a health body, at
- * the pace `pace(path, index)` gives, where index counts the requests before
- * this one. It records what it was asked for, so a check here can say what the
- * tier did and not only what it printed.
+ * Start a stand-in service that answers `status(path)`, at the pace
+ * `pace(path, index)` gives, where index counts the requests before this one.
+ * It records what it was asked for, so a check here can say what the tier did
+ * and not only what it printed. /version.json answers the commit file the
+ * build writes; every other path answers a page.
  */
 async function startStandIn(
   status: (path: string) => number,
-  {
-    healthBody = '{"status":"healthy"}',
-    pace = () => "answer",
-  }: { healthBody?: string; pace?: (path: string, index: number) => Pace } = {},
+  { pace = () => "answer" }: { pace?: (path: string, index: number) => Pace } = {},
 ): Promise<StandIn> {
   const paths: string[] = [];
   const server = createServer((request, response) => {
@@ -74,11 +72,11 @@ async function startStandIn(
     paths.push(path);
 
     const answer = () => {
-      if (path === "/api/health") {
+      if (path === "/version.json") {
         response.writeHead(status(path), {
           "content-type": "application/json",
         });
-        response.end(healthBody);
+        response.end('{"commit":"3f2b1c9d4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c"}');
         return;
       }
 
@@ -134,19 +132,13 @@ interface TierRun {
  * Vitest's own variables are dropped: this run is a fresh one, not a worker of
  * the run that is making it.
  */
-function tierEnv(
-  url: string,
-  siteKind?: string,
-  boundMs?: number,
-): NodeJS.ProcessEnv {
+function tierEnv(url: string, boundMs?: number): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PROD_URL: url,
   };
   delete env.SMOKE_REQUEST_TIMEOUT_MS;
   if (boundMs !== undefined) env.SMOKE_REQUEST_TIMEOUT_MS = String(boundMs);
-  delete env.SITE_KIND;
-  if (siteKind) env.SITE_KIND = siteKind;
   for (const name of Object.keys(env)) {
     if (name.startsWith("VITEST")) delete env[name];
   }
@@ -195,12 +187,8 @@ function spawnTier(env: NodeJS.ProcessEnv): Promise<TierRun> {
  * anything about the tier. A run that never ends is cut off by the per-test
  * limit below.
  */
-function smoke(
-  url: string,
-  siteKind?: string,
-  boundMs?: number,
-): Promise<TierRun> {
-  return spawnTier(tierEnv(url, siteKind, boundMs));
+function smoke(url: string, boundMs?: number): Promise<TierRun> {
+  return spawnTier(tierEnv(url, boundMs));
 }
 
 describe(
@@ -212,14 +200,14 @@ describe(
       running.clear();
     });
 
-    it("passes, and asks the health path and every public page", async () => {
+    it("passes, and asks the health signal and every public page", async () => {
       const service = await startStandIn(() => 200);
       try {
         const { status } = await smoke(service.url);
 
         expect(status).toBe(0);
         for (const path of [
-          "/api/health",
+          "/version.json",
           "/",
           "/about",
           "/about-beavers",
@@ -266,61 +254,17 @@ describe(
       );
     });
 
-    it("fails when the health path answers but does not report a healthy status", async () => {
-      const service = await startStandIn(() => 200, {
-        healthBody: '{"status":"degraded"}',
-      });
+    it("fails, with the reason on stdout, when /version.json answers 404 though the pages answer", async () => {
+      const service = await startStandIn((path) =>
+        path === "/version.json" ? 404 : 200,
+      );
       try {
         const { status, stdout } = await smoke(service.url);
-
-        expect(status).not.toBe(0);
-        expect(stdout).toContain(service.url);
-        expect(stdout).toContain("did not report a healthy status");
-      } finally {
-        await service.close();
-      }
-    });
-
-    it("passes a static deployment, which has /version.json and no health path", async () => {
-      const service = await startStandIn((path) =>
-        path === "/api/health" ? 404 : 200,
-      );
-      try {
-        const { status, stdout } = await smoke(service.url, "static");
-
-        expect(status, stdout).toBe(0);
-        expect(service.paths).toContain("/version.json");
-      } finally {
-        await service.close();
-      }
-    });
-
-    it("fails a static deployment when neither the health path nor /version.json answers", async () => {
-      const service = await startStandIn((path) =>
-        path === "/api/health" || path === "/version.json" ? 404 : 200,
-      );
-      try {
-        const { status, stdout } = await smoke(service.url, "static");
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(
-          "neither health signal answered: /api/health 404, /version.json 404",
+          `smoke=fail url=${service.url} reason=the health path /version.json answered 404, not 2xx`,
         );
-      } finally {
-        await service.close();
-      }
-    });
-
-    it("fails a container whose health path answers 500 although /version.json answers", async () => {
-      const service = await startStandIn((path) =>
-        path === "/api/health" ? 500 : 200,
-      );
-      try {
-        const { status, stdout } = await smoke(service.url);
-
-        expect(status).not.toBe(0);
-        expect(stdout).toContain("the health path answered 500, not 200");
-        expect(service.paths).not.toContain("/version.json");
       } finally {
         await service.close();
       }
@@ -333,11 +277,7 @@ describe(
         pace: (_path, index) => (index === 0 ? "hold" : "answer"),
       });
       try {
-        const { status, stdout } = await smoke(
-          service.url,
-          undefined,
-          STALL_BOUND_MS,
-        );
+        const { status, stdout } = await smoke(service.url, STALL_BOUND_MS);
 
         expect(status, stdout).toBe(0);
         expect(service.paths.filter((path) => path === "/")).toHaveLength(2);
@@ -353,11 +293,7 @@ describe(
         pace: (path) => (path === "/" ? "hold" : "answer"),
       });
       try {
-        const { status, stdout } = await smoke(
-          service.url,
-          undefined,
-          STALL_BOUND_MS,
-        );
+        const { status, stdout } = await smoke(service.url, STALL_BOUND_MS);
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(
@@ -376,11 +312,7 @@ describe(
         pace: (path) => (path === "/about" ? "hold" : "answer"),
       });
       try {
-        const { status, stdout } = await smoke(
-          service.url,
-          undefined,
-          STALL_BOUND_MS,
-        );
+        const { status, stdout } = await smoke(service.url, STALL_BOUND_MS);
 
         expect(status).not.toBe(0);
         expect(stdout).toContain(

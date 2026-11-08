@@ -24,7 +24,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
  * from outside: a run under test is handed its own, and the assertions below
  * about what an unnamed run gets do not depend on the developer's shell.
  */
-const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL", "SITE_KIND"];
+const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL"];
 
 /** The deployment the integration plans below are made for. */
 const TIER_URL = "https://x.example";
@@ -110,14 +110,6 @@ describe("the integration target", () => {
     expect(install).toBeLessThan(tests);
   });
 
-  it("hands the tests SITE_KIND, empty unless the run names one", () => {
-    const named = plan("integration", `STAGING_URL=${TIER_URL}`, "SITE_KIND=static");
-    const unnamed = plan("integration", `STAGING_URL=${TIER_URL}`);
-
-    expect(named.join("\n")).toContain('SITE_KIND="static" npm run test:integration');
-    expect(unnamed.join("\n")).toContain('SITE_KIND="" npm run test:integration');
-  });
-
   it("fails with the tier's own message, and does not install first", () => {
     // In a directory holding the Makefile and nothing else, so that the check
     // answering is the target's own: were the install to run instead, it would
@@ -173,13 +165,7 @@ describe("the smoke target", () => {
     // from the make variable to the run's environment.
     const lines = plan("smoke", `PROD_URL=${SMOKE_URL}`);
 
-    expect(lines).toContain(`PROD_URL="${SMOKE_URL}" SITE_KIND="" npm run test:smoke`);
-  });
-
-  it("hands the tier SITE_KIND, empty unless the run names one", () => {
-    const named = plan("smoke", `PROD_URL=${SMOKE_URL}`, "SITE_KIND=static");
-
-    expect(named.join("\n")).toContain('SITE_KIND="static" npm run test:smoke');
+    expect(lines).toContain(`PROD_URL="${SMOKE_URL}" npm run test:smoke`);
   });
 
   it("runs the smoke tier, and not the integration one", () => {
@@ -246,27 +232,25 @@ describe("the integration-prod target", () => {
     expect(install).toBeLessThan(tests);
   });
 
-  it("hands the tier PROD_URL as the deployment to test, and the rest through", () => {
+  it("hands the tier PROD_URL as the deployment to test, and EXPECT_SHA through", () => {
     // The tier reads STAGING_URL, so the prod URL the release workflow names
-    // has to reach it under that name; EXPECT_SHA and SITE_KIND are handed on
-    // as the run set them, the latter for the static kind.
+    // has to reach it under that name; EXPECT_SHA is handed on as the run set it.
     const lines = plan(
       "integration-prod",
       `PROD_URL=${TIER_URL}`,
-      "EXPECT_SHA=abc1234",
-      "SITE_KIND=static"
+      "EXPECT_SHA=abc1234"
     );
 
     expect(lines).toContain(
-      `STAGING_URL="${TIER_URL}" EXPECT_SHA="abc1234" SITE_KIND="static" npm run test:integration`
+      `STAGING_URL="${TIER_URL}" EXPECT_SHA="abc1234" npm run test:integration`
     );
   });
 
-  it("hands EXPECT_SHA and SITE_KIND through empty when the run names none", () => {
+  it("hands EXPECT_SHA through empty when the run names none", () => {
     const lines = plan("integration-prod", `PROD_URL=${TIER_URL}`);
 
     expect(lines).toContain(
-      `STAGING_URL="${TIER_URL}" EXPECT_SHA="" SITE_KIND="" npm run test:integration`
+      `STAGING_URL="${TIER_URL}" EXPECT_SHA="" npm run test:integration`
     );
   });
 
