@@ -501,3 +501,152 @@ describe("the scanner", () => {
     ).not.toEqual([]);
   });
 });
+
+/** A git repository at dir, with the given files committed on main. */
+function makeRepo(dir: string, files: Record<string, string>): void {
+  mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q", "-b", "main"]);
+  for (const [path, text] of Object.entries(files)) {
+    writeFileSync(join(dir, path), text);
+  }
+  git(dir, ["add", "-A"]);
+  git(dir, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture"]);
+}
+
+describe("excuse scope, the ssh remote, the git reads and the rule set", () => {
+  const HOME_LINE = `cd ${HOME}`;
+
+  it("TestExcuseIsScopedToItsPath: an excuse clears its own file's line and not the same line in another file", () => {
+    const entry: AllowEntry = {
+      path: "f.txt",
+      rule: "home-path",
+      lineSha256: hashLine(HOME_LINE),
+      reason: "fixture",
+      evidence: "f.txt:1",
+    };
+    const fsys = memorySource({ "f.txt": `${HOME_LINE}\n`, "g.txt": `${HOME_LINE}\n` });
+
+    const found = scan(fsys, ["f.txt", "g.txt"], defaultRules(), BLOCKED, [entry]);
+
+    expect(found.map(formatFinding)).toEqual(["g.txt:1: home-path"]);
+  });
+
+  it("TestExcuseIsScopedToItsRule: a row of another rule with the same line hash excuses nothing", () => {
+    const entry: AllowEntry = {
+      path: "f.txt",
+      rule: "email",
+      lineSha256: hashLine(HOME_LINE),
+      reason: "fixture",
+    };
+    const fsys = memorySource({ "f.txt": `${HOME_LINE}\n` });
+
+    const found = scan(fsys, ["f.txt"], defaultRules(), BLOCKED, [entry]);
+
+    expect(found.map(formatFinding)).toEqual(["f.txt:1: home-path"]);
+  });
+
+  it("TestAllowRowLineMustBeInItsOwnFile: validateAllow refuses a row whose line is in another file only", () => {
+    const line = `write ${MAIL}`;
+    const entry: AllowEntry = {
+      path: "f.txt",
+      rule: "email",
+      lineSha256: hashLine(line),
+      reason: "fixture",
+    };
+    const fsys = memorySource({ "f.txt": "plain\n", "other.txt": `${line}\n` });
+
+    const problems = validateAllow([entry], fsys, ["f.txt", "other.txt"], BLOCKED);
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/matches no tracked line/);
+  });
+
+  it("TestAllowRowForItsOwnFileIsSound: the same row is sound when its line is in its own file", () => {
+    const line = `write ${MAIL}`;
+    const entry: AllowEntry = {
+      path: "f.txt",
+      rule: "email",
+      lineSha256: hashLine(line),
+      reason: "fixture",
+    };
+    const fsys = memorySource({ "f.txt": `${line}\n` });
+
+    expect(validateAllow([entry], fsys, ["f.txt"], BLOCKED)).toEqual([]);
+  });
+
+  // An address is an ssh remote only when it is exactly git and a path
+  // character follows its colon. A space or a slash after the host, a bare
+  // host at the end of the line, and a colon that ends the line each leave it
+  // a mailbox-shaped finding.
+  const SSH_ROWS: Array<{ label: string; text: string; rules: string[] }> = [
+    { label: "git@host followed by a space is a finding", text: planted("clone git", "@github.com now"), rules: ["email"] },
+    { label: "git@host followed by a slash is a finding", text: planted("clone git", "@github.com/org/repo"), rules: ["email"] },
+    { label: "git@host at the end of a line is a finding", text: planted("clone git", "@github.com"), rules: ["email"] },
+    { label: "git@host: at the end of a line is a finding", text: planted("clone git", "@github.com:"), rules: ["email"] },
+    { label: "git@host: with a path after the colon is no finding", text: planted("clone git", "@github.com:org/repo.git"), rules: [] },
+  ];
+
+  it.each(SSH_ROWS)("TestSshRemoteNeedsAPathAfterTheColon: $label", ({ text, rules }) => {
+    expect(scanText(text).map((f) => f.rule)).toEqual(rules);
+  });
+
+  // The handle is excused only on a repository URL: a github.com/ path, or an
+  // scp-style clone address. A bare host name beside the handle does not excuse it.
+  const BARE_HOST_ROWS: Array<{ label: string; text: string; rules: string[] }> = [
+    { label: "a handle after a bare github.com host is a finding", text: `github.com ${HANDLE}`, rules: ["blocked-word"] },
+    { label: "a handle before a bare github.com host is a finding", text: `${HANDLE} at github.com`, rules: ["blocked-word"] },
+  ];
+
+  it.each(BARE_HOST_ROWS)("TestHandleNeedsAGitHubPath: $label", ({ text, rules }) => {
+    expect(scanText(text).map((f) => f.rule)).toEqual(rules);
+  });
+
+  it("TestTreeScanReadsUntrackedFiles: an untracked file git does not ignore is scanned, and an ignored one is not", () => {
+    const base = mkdtempSync(join(tmpdir(), "hygiene-"));
+    try {
+      makeRepo(base, { "package.json": "{}\n", ".gitignore": "ignored/\n" });
+      writeFileSync(join(base, "draft.md"), `see ${NAME}\n`);
+      mkdirSync(join(base, "ignored"));
+      writeFileSync(join(base, "ignored", "cache.md"), `see ${NAME}\n`);
+
+      expect(scanTree(base, defaultRules(), BLOCKED, []).map(formatFinding)).toEqual([
+        "draft.md:1: blocked-word",
+      ]);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("TestTrackedFilesIgnoresCallerGitDir: a GIT_DIR in the process environment does not change the files listed", () => {
+    const base = mkdtempSync(join(tmpdir(), "hygiene-"));
+    const priorGitDir = process.env.GIT_DIR;
+    try {
+      const mine = join(base, "mine");
+      const other = join(base, "other");
+      makeRepo(mine, { "package.json": "{}\n", "mine.md": "clean\n" });
+      makeRepo(other, { "other.md": "clean\n" });
+
+      process.env.GIT_DIR = join(other, ".git");
+
+      expect(trackedFiles(mine).sort()).toEqual(["mine.md", "package.json"]);
+    } finally {
+      if (priorGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = priorGitDir;
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("TestRuleSetFiltersHomePath: a scan that names only the email rule reports nothing for a home-path line", () => {
+    const fsys = memorySource({ "f.txt": `${HOME_LINE}\n` });
+
+    expect(scan(fsys, ["f.txt"], ["email"], BLOCKED, [])).toEqual([]);
+  });
+
+  it("TestRuleSetKeepsTheNamedRule: the same scan with the home-path rule named reports the line", () => {
+    const fsys = memorySource({ "f.txt": `${HOME_LINE}\n` });
+
+    expect(scan(fsys, ["f.txt"], ["home-path"], BLOCKED, []).map(formatFinding)).toEqual([
+      "f.txt:1: home-path",
+    ]);
+  });
+});
