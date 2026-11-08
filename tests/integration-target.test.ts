@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   IntegrationTargetError,
   PUBLIC_PAGES,
-  containerVersionProblems,
   isSameCommit,
   readIntegrationTarget,
   staticPageProblems,
@@ -28,7 +27,6 @@ describe("readIntegrationTarget", () => {
     expect(target).toEqual({
       baseUrl: "https://abc-staging.example.run",
       expectedSha: FULL_SHA,
-      siteKind: "container",
     });
   });
 
@@ -58,7 +56,6 @@ describe("readIntegrationTarget", () => {
     expect(target).toEqual({
       baseUrl: "https://abc-staging.example.run",
       expectedSha: FULL_SHA,
-      siteKind: "container",
     });
   });
 
@@ -84,22 +81,17 @@ describe("readIntegrationTarget", () => {
     expect(readIntegrationTarget()).toEqual({
       baseUrl: "https://abc-staging.example.run",
       expectedSha: FULL_SHA,
-      siteKind: "container",
     });
   });
 
-  it("reads no environment variable but the three it names", () => {
+  it("reads no environment variable but the two it names", () => {
     const target = readIntegrationTarget({
       STAGING_URL: "https://abc-staging.example.run",
       SECRET_TOKEN: "s3cr3t-do-not-echo",
       EXPECT_SHA_SECRET: "s3cr3t-do-not-echo",
     });
 
-    expect(Object.keys(target).sort()).toEqual([
-      "baseUrl",
-      "expectedSha",
-      "siteKind",
-    ]);
+    expect(Object.keys(target).sort()).toEqual(["baseUrl", "expectedSha"]);
     expect(JSON.stringify(target)).not.toContain("s3cr3t-do-not-echo");
   });
 
@@ -144,12 +136,12 @@ describe("targetUrl", () => {
   const base = "https://abc-staging.example.run";
 
   it.each([
-    { what: "no slash between them", baseUrl: base, path: "api/health" },
-    { what: "a slash on the path", baseUrl: base, path: "/api/health" },
-    { what: "a slash on the base URL", baseUrl: `${base}/`, path: "/api/health" },
-    { what: "a slash on both", baseUrl: `${base}/`, path: "api/health" },
+    { what: "no slash between them", baseUrl: base, path: "contact" },
+    { what: "a slash on the path", baseUrl: base, path: "/contact" },
+    { what: "a slash on the base URL", baseUrl: `${base}/`, path: "/contact" },
+    { what: "a slash on both", baseUrl: `${base}/`, path: "contact" },
   ])("joins $what with exactly one slash", ({ baseUrl, path }) => {
-    expect(targetUrl(baseUrl, path)).toBe(`${base}/api/health`);
+    expect(targetUrl(baseUrl, path)).toBe(`${base}/contact`);
   });
 
   it("keeps a base path", () => {
@@ -186,35 +178,6 @@ describe("isSameCommit", () => {
 
   it("does not match when the deployment reports no commit", () => {
     expect(isSameCommit("", FULL_SHA)).toBe(false);
-  });
-});
-
-describe("the site kind", () => {
-  const url = { STAGING_URL: "https://abc-staging.example.run" };
-
-  it("is the container kind when the run does not name one", () => {
-    expect(readIntegrationTarget(url).siteKind).toBe("container");
-    expect(readIntegrationTarget({ ...url, SITE_KIND: "" }).siteKind).toBe(
-      "container"
-    );
-    expect(readIntegrationTarget({ ...url, SITE_KIND: "container" }).siteKind).toBe(
-      "container"
-    );
-  });
-
-  it("is static when the run says so, whatever its case", () => {
-    expect(readIntegrationTarget({ ...url, SITE_KIND: " Static " }).siteKind).toBe(
-      "static"
-    );
-  });
-
-  it("refuses a kind it does not know, rather than testing the wrong routes", () => {
-    expect(() => readIntegrationTarget({ ...url, SITE_KIND: "statik" })).toThrow(
-      IntegrationTargetError
-    );
-    expect(() => readIntegrationTarget({ ...url, SITE_KIND: "statik" })).toThrow(
-      /SITE_KIND must be container or static, not statik/
-    );
   });
 });
 
@@ -282,42 +245,6 @@ describe("staticVersionProblems", () => {
     const get = fakeSite({ "/version.json": { status: 200, body: "{}" } });
 
     expect(await staticVersionProblems(get, null)).toEqual([]);
-  });
-});
-
-describe("containerVersionProblems", () => {
-  const commitFile = (commit: string) => ({
-    status: 200,
-    body: JSON.stringify({ commit }),
-  });
-
-  it("asks /api/version, and finds nothing wrong when it reports the commit", async () => {
-    const asked: string[] = [];
-    const site = fakeSite({ "/api/version": commitFile(FULL_SHA) });
-    const get = (path: string) => {
-      asked.push(path);
-      return site(path);
-    };
-
-    expect(await containerVersionProblems(get, FULL_SHA)).toEqual([]);
-    expect(asked).toEqual(["/api/version"]);
-  });
-
-  it("fails when /api/version reports another commit", async () => {
-    const other = "b".repeat(40);
-    const get = fakeSite({ "/api/version": commitFile(other) });
-
-    expect(await containerVersionProblems(get, FULL_SHA)).toEqual([
-      `the deployment reports ${other}, this run deployed ${FULL_SHA}`,
-    ]);
-  });
-
-  it("does not take version.json for the version route", async () => {
-    const get = fakeSite({ "/version.json": commitFile(FULL_SHA) });
-
-    expect(await containerVersionProblems(get, FULL_SHA)).toEqual([
-      "GET /api/version answered 404, want 200",
-    ]);
   });
 });
 

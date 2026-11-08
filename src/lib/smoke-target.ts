@@ -15,14 +15,7 @@
 export interface SmokeTarget {
   /** The service's base URL. */
   baseUrl: string;
-  /**
-   * How the service serves the site. The container kind (the default) answers
-   * the health API route; the static kind has none and serves version.json.
-   */
-  siteKind: SiteKind;
 }
-
-import type { SiteKind } from "@/lib/integration-target";
 
 /**
  * Raised when a run does not say which service to smoke. That is not a failed
@@ -79,13 +72,7 @@ export function readSmokeTarget(
   // The URL is handed on as the run wrote it. The path of each check is hung
   // on it by targetUrl, which is where a trailing slash is dealt with, and a
   // log line should name the service the way whoever ran this named it.
-  const kind = (env.SITE_KIND ?? "").trim().toLowerCase();
-  if (kind !== "" && kind !== "container" && kind !== "static") {
-    throw new SmokeTargetError(
-      `SITE_KIND must be container or static, not ${env.SITE_KIND?.trim()}\n  ${USAGE}`,
-    );
-  }
-  return { baseUrl, siteKind: kind === "static" ? "static" : "container" };
+  return { baseUrl };
 }
 
 /**
@@ -165,45 +152,19 @@ export interface HealthVerdict {
 }
 
 /**
- * Whether the service says it is healthy. The container kind answers
- * /api/health, and that route is authoritative: anything but a 200 with a
- * healthy body fails, and /version.json is never consulted, because a
- * container serves both routes and a sick one must not pass on the second. The
- * static kind has no health route and serves /version.json, so there either
- * signal passes: the health route when it answers 200 healthy, else a 2xx
- * /version.json (a health route that answers 200 with another body still fails).
+ * Whether the service says it is healthy. The signal is /version.json: a 2xx
+ * there passes, and anything else, or no answer at all, fails with the answer
+ * named. The file is the one the build writes, so a service that serves it is
+ * serving the site it was built from.
  */
-export async function healthVerdict(
-  probe: Probe,
-  kind: SiteKind = "container",
-): Promise<HealthVerdict> {
-  const health = await probe("/api/health");
-  if (health && health.status === 200) {
-    let status: unknown;
-    try {
-      status = ((await health.json()) as { status?: unknown }).status;
-    } catch {
-      status = undefined;
-    }
-    return status === "healthy"
-      ? { ok: true, reason: "" }
-      : { ok: false, reason: "the health path did not report a healthy status" };
-  }
-
-  const answer = (r: Response | null) => (r ? String(r.status) : "no answer");
-  if (kind === "container") {
-    return {
-      ok: false,
-      reason: `the health path answered ${answer(health)}, not 200`,
-    };
-  }
-
+export async function healthVerdict(probe: Probe): Promise<HealthVerdict> {
   const version = await probe("/version.json");
   if (version && version.status >= 200 && version.status < 300) {
     return { ok: true, reason: "" };
   }
+  const answer = version ? String(version.status) : "no answer";
   return {
     ok: false,
-    reason: `neither health signal answered: /api/health ${answer(health)}, /version.json ${answer(version)}`,
+    reason: `the health path /version.json answered ${answer}, not 2xx`,
   };
 }

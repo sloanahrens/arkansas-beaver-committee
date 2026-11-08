@@ -20,14 +20,12 @@ describe("readSmokeTarget", () => {
   it("reads the service URL", () => {
     expect(readSmokeTarget({ PROD_URL: SERVICE_URL })).toEqual({
       baseUrl: SERVICE_URL,
-      siteKind: "container",
     });
   });
 
   it("trims the value it reads", () => {
     expect(readSmokeTarget({ PROD_URL: `  ${SERVICE_URL}  ` })).toEqual({
       baseUrl: SERVICE_URL,
-      siteKind: "container",
     });
   });
 
@@ -51,7 +49,6 @@ describe("readSmokeTarget", () => {
 
     expect(readSmokeTarget()).toEqual({
       baseUrl: SERVICE_URL,
-      siteKind: "container",
     });
   });
 
@@ -143,105 +140,35 @@ function probeOf(answers: Record<string, { status: number; body?: string }>): Pr
 }
 
 describe("healthVerdict", () => {
-  const healthy = { status: 200, body: '{"status":"healthy"}' };
-
-  it.each(["container", "static"] as const)(
-    "passes a %s deployment whose health route answers healthy",
-    async (kind) => {
-      expect(await healthVerdict(probeOf({ "/api/health": healthy }), kind)).toEqual({
-        ok: true,
-        reason: "",
-      });
-    }
-  );
-
-  it("defaults to the container kind", async () => {
-    const verdict = await healthVerdict(
-      probeOf({ "/api/health": { status: 404 }, "/version.json": { status: 200 } })
-    );
-
-    expect(verdict.ok).toBe(false);
+  it.each([200, 201, 299])("passes a service whose /version.json answers %i", async (status) => {
+    expect(await healthVerdict(probeOf({ "/version.json": { status } }))).toEqual({
+      ok: true,
+      reason: "",
+    });
   });
 
-  it("passes a static deployment with only /version.json", async () => {
+  it.each([
+    { what: "answers 404", answer: { status: 404 }, want: "answered 404" },
+    { what: "answers 500", answer: { status: 500 }, want: "answered 500" },
+    { what: "gives no answer", answer: undefined, want: "answered no answer" },
+  ])("fails a service whose /version.json $what", async ({ answer, want }) => {
     const verdict = await healthVerdict(
-      probeOf({ "/api/health": { status: 404 }, "/version.json": { status: 200 } }),
-      "static"
-    );
-
-    expect(verdict.ok).toBe(true);
-  });
-
-  it("fails a static deployment with neither, saying what each answered", async () => {
-    const verdict = await healthVerdict(
-      probeOf({ "/api/health": { status: 404 } }),
-      "static"
+      probeOf(answer ? { "/version.json": answer } : {}),
     );
 
     expect(verdict).toEqual({
       ok: false,
-      reason:
-        "neither health signal answered: /api/health 404, /version.json no answer",
+      reason: `the health path /version.json ${want}, not 2xx`,
     });
   });
 
-  // The container's health route is authoritative for any non-200: a container
-  // serves /version.json too (since bv-dme), so a sick one must not pass on it.
-  it.each([
-    { what: "fails with 500", health: { status: 500 } },
-    { what: "fails with 404", health: { status: 404 } },
-    { what: "gives no answer", health: undefined },
-  ])(
-    "fails a container whose health route $what, though /version.json answers 200",
-    async ({ health }) => {
-      const verdict = await healthVerdict(
-        probeOf({ ...(health ? { "/api/health": health } : {}), "/version.json": { status: 200 } }),
-        "container"
-      );
-
-      expect(verdict.ok).toBe(false);
-      expect(verdict.reason).toContain("the health path answered");
-    }
-  );
-
-  it.each(["container", "static"] as const)(
-    "does not let /version.json cover for a %s health path that is not healthy",
-    async (kind) => {
-      const verdict = await healthVerdict(
-        probeOf({
-          "/api/health": { status: 200, body: '{"status":"degraded"}' },
-          "/version.json": { status: 200 },
-        }),
-        kind
-      );
-
-      expect(verdict.ok).toBe(false);
-      expect(verdict.reason).toContain("did not report a healthy status");
-    }
-  );
-
-  it("falls back to /version.json for a static deployment whose health route errors", async () => {
+  it("does not take a /version.json body for a health status", async () => {
+    // The file carries a commit, not a health status: a 2xx is the whole signal,
+    // whatever the body says.
     const verdict = await healthVerdict(
-      probeOf({ "/api/health": { status: 500 }, "/version.json": { status: 200 } }),
-      "static"
+      probeOf({ "/version.json": { status: 200, body: '{"status":"degraded"}' } }),
     );
 
     expect(verdict.ok).toBe(true);
-  });
-});
-
-describe("the smoke site kind", () => {
-  const url = { PROD_URL: "https://abc.example.run" };
-
-  it("is the container kind unless the run says static", () => {
-    expect(readSmokeTarget(url).siteKind).toBe("container");
-    expect(readSmokeTarget({ ...url, SITE_KIND: "" }).siteKind).toBe("container");
-    expect(readSmokeTarget({ ...url, SITE_KIND: " Static " }).siteKind).toBe("static");
-  });
-
-  it("refuses a kind it does not know", () => {
-    expect(() => readSmokeTarget({ ...url, SITE_KIND: "statik" })).toThrow(
-      SmokeTargetError
-    );
   });
 });

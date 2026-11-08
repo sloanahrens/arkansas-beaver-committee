@@ -12,15 +12,7 @@ export interface IntegrationTarget {
   baseUrl: string;
   /** The commit the deployment must report, or null when the run names none. */
   expectedSha: string | null;
-  /**
-   * How the deployment serves the site: a container answers the version and
-   * health API routes, a static one serves version.json and the pages as files.
-   */
-  siteKind: SiteKind;
 }
-
-/** The two ways a deployment serves the site. */
-export type SiteKind = "container" | "static";
 
 /**
  * Raised when a run does not say where to point. That is not a failed check
@@ -39,21 +31,6 @@ const USAGE = [
   "  make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]",
   "  STAGING_URL=https://... npm run test:integration",
 ].join("\n");
-
-/**
- * Read SITE_KIND: unset or empty is the container kind, so a run that does not
- * name it behaves as it always did. Anything but the two kinds is an error
- * rather than a quiet fallback, since a typo would otherwise test the wrong
- * routes and report on them.
- */
-function readSiteKind(raw: string | undefined): SiteKind {
-  const kind = (raw ?? "").trim().toLowerCase();
-  if (kind === "" || kind === "container") return "container";
-  if (kind === "static") return "static";
-  throw new IntegrationTargetError(
-    `SITE_KIND must be container or static, not ${raw?.trim()}\n  ${USAGE}`,
-  );
-}
 
 /**
  * Read the deployment to test from a run's environment.
@@ -107,7 +84,6 @@ export function readIntegrationTarget(
   return {
     baseUrl,
     expectedSha: env.EXPECT_SHA?.trim() || null,
-    siteKind: readSiteKind(env.SITE_KIND),
   };
 }
 
@@ -159,16 +135,16 @@ export const PUBLIC_PAGES = [
 ];
 
 /**
- * What is wrong with a deployment's version report at `path`, as one line
- * each; an empty list is a deployment that reports the commit the run deployed.
- * The container kind asks /api/version; the static kind asks the file at the
- * site root, which a missing build answers with a 404.
+ * What is wrong with the deployment's version report, as one line each; an
+ * empty list is a deployment that reports the commit the run deployed. The
+ * report is version.json at the site root, which a missing build answers with
+ * a 404.
  */
-async function versionProblems(
-  path: string,
+export async function staticVersionProblems(
   get: Getter,
   expectedSha: string | null,
 ): Promise<string[]> {
+  const path = "/version.json";
   const response = await get(path);
   if (response.status !== 200) {
     return [`GET ${path} answered ${response.status}, want 200`];
@@ -190,22 +166,6 @@ async function versionProblems(
     ];
   }
   return [];
-}
-
-/** The container kind's version check: the old version API route. */
-export function containerVersionProblems(
-  get: Getter,
-  expectedSha: string | null,
-): Promise<string[]> {
-  return versionProblems("/api/version", get, expectedSha);
-}
-
-/** The static kind's version check: version.json at the site root. */
-export function staticVersionProblems(
-  get: Getter,
-  expectedSha: string | null,
-): Promise<string[]> {
-  return versionProblems("/version.json", get, expectedSha);
 }
 
 /**
