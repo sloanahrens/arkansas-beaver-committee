@@ -1,0 +1,29 @@
+# Post-land check for the beaver site, ready for the operator to commit.
+#
+# The live copy is .forgejo/workflows/post-land.yml, and committing it there is
+# a human step: the workflow-protect hook blocks agents from pushing files into
+# .forgejo/workflows. Until it is committed, the rig's post_land_command stays
+# the placeholder `true` and the town reads this rig's main as UNKNOWN (bead
+# bv-ya2).
+#
+# The workflow name (`post-land`) and the job key (`check`) are the status
+# context this workflow yields: `post-land / check (push)`. The rig setting
+# merge_queue.post_land_status_context names that context, so renaming either
+# one orphans the setting and the town stops seeing this check. Change neither
+# without changing the setting in the same step.
+#
+# What it runs is `make gate`: npm ci, eslint, tsc --noEmit, the Next static
+# build and vitest. No secrets, no cloud, one to three minutes. The integration
+# tier is deliberately not here: staging.yml runs it on every landing and
+# health.yml runs it hourly.
+name: post-land
+on:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ci-base
+    steps:
+      - uses: actions/checkout@v4
+      - run: make gate
