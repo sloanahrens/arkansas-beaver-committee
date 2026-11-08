@@ -126,8 +126,7 @@ describe(`the service at ${target.baseUrl}`, () => {
   });
 
   it("reports a healthy service", async () => {
-    // The health signal is /version.json answering 2xx: it is what the deploy
-    // watches, and the file the build writes, so its answer is the service's.
+    // The health signal is /version.json answering 2xx, the file the build writes.
     const verdict = await healthVerdict(probe);
     if (!verdict.ok) console.log(`smoke=fail url=${target.baseUrl} reason=${verdict.reason}`);
     expect(verdict.ok, `${target.baseUrl}: ${verdict.reason}`).toBe(true);

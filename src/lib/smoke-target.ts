@@ -154,8 +154,7 @@ export interface HealthVerdict {
 /**
  * Whether the service says it is healthy. The signal is /version.json: a 2xx
  * there passes, and anything else, or no answer at all, fails with the answer
- * named. The file is the one the build writes, so a service that serves it is
- * serving the site it was built from.
+ * named. The body is not read: the status alone is the signal.
  */
 export async function healthVerdict(probe: Probe): Promise<HealthVerdict> {
   const version = await probe("/version.json");
