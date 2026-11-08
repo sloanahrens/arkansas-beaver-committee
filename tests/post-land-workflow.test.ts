@@ -37,6 +37,34 @@ function significant(content: string): Line[] {
   });
 }
 
+/** `content` with `inserted` on a new line after the first line equal to `anchor`. */
+function insertAfter(content: string, anchor: string, inserted: string): string {
+  const lines = content.split("\n");
+  const index = lines.findIndex((line) => line.trim() === anchor);
+  if (index === -1) throw new Error(`no line equal to ${JSON.stringify(anchor)}`);
+  lines.splice(index + 1, 0, inserted);
+  return lines.join("\n");
+}
+
+/**
+ * Refuses a workflow text that sets `continue-on-error`, at job or step level.
+ *
+ * A job that may fail while the check posts green would defeat the post-land
+ * verdict: the town reads this workflow's status as the gate's. Whether Forgejo
+ * posts a success for a failed job carrying the job-level key is not verified,
+ * so the key is refused at either level, as agentlab/om do (al-00j, om-31lc).
+ */
+function checkContinueOnError(content: string): void {
+  const offending = significant(content).filter((line) =>
+    /^(?:-\s+)?continue-on-error\s*:/.test(line.text)
+  );
+  if (offending.length > 0) {
+    throw new Error(
+      `continue-on-error is set: ${offending.map((line) => line.text).join(", ")}`
+    );
+  }
+}
+
 /** The value of a top-level `key: value` line. */
 function topLevelScalar(lines: Line[], key: string): string {
   const line = lines.find(
@@ -202,6 +230,11 @@ describe("the post-land workflow copy", () => {
     expect(concurrency).toEqual([]);
   });
 
+  it("sets continue-on-error on neither the job nor a step", () => {
+    // The guard throws on any level, so a key added to the copy turns this red.
+    checkContinueOnError(readFileSync(COPY_PATH, "utf8"));
+  });
+
   it("holds no secrets or credentials", () => {
     // Significant lines only, so the header's own assurance ("no secrets")
     // cannot satisfy the check.
@@ -218,6 +251,32 @@ describe("the post-land workflow copy", () => {
     expect(header).toContain("human step");
     expect(header).toContain("post-land / check (push)");
     expect(header).toContain("merge_queue.post_land_status_context");
+  });
+});
+
+describe("the pin test refuses continue-on-error", () => {
+  // Each row adds the key to the reviewed text and expects the same guard the
+  // pin above runs to reject it. The anchor is a line the copy holds today, so
+  // a workflow whose shape drifted fails the row rather than skipping it.
+  const reviewed = readFileSync(COPY_PATH, "utf8");
+
+  it.each([
+    {
+      level: "job",
+      anchor: "runs-on: ci-base",
+      inserted: "    continue-on-error: true",
+    },
+    {
+      level: "step",
+      anchor: "- run: make gate",
+      inserted: "        continue-on-error: true",
+    },
+  ])("rejects the key at $level level", ({ anchor, inserted }) => {
+    const mutated = insertAfter(reviewed, anchor, inserted);
+
+    expect(() => checkContinueOnError(mutated)).toThrow(
+      /continue-on-error is set/
+    );
   });
 });
 
