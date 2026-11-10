@@ -11,7 +11,7 @@
     {
       "name": "deploy-contract",
       "weight": 2,
-      "guidance": "The container contract the deploy system depends on must hold: a root Dockerfile, the server listens on $PORT (8080), /api/health returns 200 with a JSON body, standalone output stays enabled, and no secret or environment-specific value is baked into the image or the repo. NEXT_PUBLIC_APP_URL is public build-time config. Flag any change that breaks the contract without an explicit bead requirement."
+      "guidance": "The static-export contract the deploy system depends on must hold: next.config.ts keeps output: \"export\" and images.unoptimized, so next build writes the whole site as plain files to out/, and firebase.json serves out/ with clean URLs. npm run build also writes /version.json into out/ at build time, carrying commit and builtAt, and the release check reads it. No server-only feature may be added: no API route that needs a server, no middleware, no server actions, no image optimizer. No secret or environment-specific value may be baked into the repo or the build output. NEXT_PUBLIC_APP_URL is public build-time config. Flag any change that breaks the contract without an explicit bead requirement."
     },
     {
       "name": "tests",
