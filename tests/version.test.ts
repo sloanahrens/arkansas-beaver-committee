@@ -4,12 +4,36 @@ import {
   GET as GET_STATIC,
   dynamic as staticDynamic,
 } from "@/app/version.json/route";
+import { readVersionInfo, type VersionInfo } from "@/lib/version";
 
 /** A full 40-character git object name. */
 const FULL_SHA = "0123456789abcdef0123456789abcdef01234567";
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe("readVersionInfo", () => {
+  it.each<[string, Record<string, string | undefined>, VersionInfo]>([
+    ["unset", {}, { builtAt: null, commit: null }],
+    [
+      "valid",
+      { GIT_SHA: FULL_SHA, NEXT_PUBLIC_BUILD_TIME: "2026-10-08T19:10:00Z" },
+      { builtAt: "2026-10-08T19:10:00.000Z", commit: FULL_SHA },
+    ],
+    [
+      "malformed sha",
+      { GIT_SHA: "not-hex", NEXT_PUBLIC_BUILD_TIME: "2026-10-08T19:10:00Z" },
+      { builtAt: "2026-10-08T19:10:00.000Z", commit: null },
+    ],
+    [
+      "malformed timestamp",
+      { GIT_SHA: FULL_SHA, NEXT_PUBLIC_BUILD_TIME: "yesterday" },
+      { builtAt: null, commit: FULL_SHA },
+    ],
+  ])("%s", (_name, env, expected) => {
+    expect(readVersionInfo(env)).toEqual(expected);
+  });
 });
 
 describe("GET /version.json (static)", () => {
