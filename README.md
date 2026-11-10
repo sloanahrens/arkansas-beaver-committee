@@ -60,8 +60,8 @@ runs in the gate.
 
 ## Smoke checks
 
-`make smoke` is the shallow tier, for the question "is this service still
-serving the site?" rather than the integration tier's "is it the commit the
+`make smoke` is the shallow tier, for the question "is this site still
+serving its pages?" rather than the integration tier's "is it the commit the
 deploy built?":
 
 ```bash
@@ -75,15 +75,15 @@ credential, nothing written, and a site that is up answers all eight paths in
 seconds.
 
 Each request waits up to 10 seconds for its answer. The first request of a run
-gets a second attempt when it gets no answer, so a container service scaled to
-zero can start an instance on it; every later request gets one attempt. A
-service that never answers still fails the first request after both attempts.
+gets a second attempt when it gets no answer within that wait, which rides out
+one slow or dropped first answer; every later request gets one attempt. A site
+that never answers still fails the first request after both attempts.
 
-`PROD_URL` is the service to check, and it is required: a run that names none
+`PROD_URL` is the site to check, and it is required: a run that names none
 fails with a message saying so, rather than passing with nothing checked. It is
 named for the environment the URL points at, as `STAGING_URL` is, because that
 is the name the deploy system's smoke contract gives it: the hourly prod check
-runs `make smoke PROD_URL="$GT_PROD_URL"` against the released service. `http`
+runs `make smoke PROD_URL="$GT_PROD_URL"` against the released site. `http`
 as well as `https`, so the tier can be pointed at a local server. As with the
 integration target, the target installs the dependencies itself (`npm ci`)
 before it runs anything, and the check for a missing `PROD_URL` runs before that
@@ -96,9 +96,9 @@ install.
 passes against a stand-in that answers, and fails with the reason on stdout
 against one that answers 500, against a URL with nothing listening, and against
 a static site whose `/version.json` does not answer 2xx. It also passes
-when the first request is a cold start that outlasts 10 seconds, fails when the
-first request never gets an answer, and fails a later page that outlasts 10
-seconds without a second attempt.
+when the first request outlasts 10 seconds and the second attempt answers, fails
+when the first request never gets an answer, and fails a later page that
+outlasts 10 seconds without a second attempt.
 
 ## Deployment
 
