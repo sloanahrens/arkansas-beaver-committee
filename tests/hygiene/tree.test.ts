@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import {
   type AllowEntry,
   HANDLE_WORD_HASH,
+  type Rule,
   defaultRules,
   diskSource,
   findRepoRoot,
@@ -499,6 +500,40 @@ describe("the scanner", () => {
     expect(
       validateAllow([entry], memorySource({ [path]: CLEAN }), [path], BLOCKED),
     ).not.toEqual([]);
+  });
+
+  it("TestBlockedNameBinaryKeepsItsPathFinding: a blocked-name binary is a path finding and a binary finding, and a binary excuse clears only the binary", () => {
+    const path = `docs/${NAME}-notes.md`;
+    const fsys = memorySource({ [path]: BINARY });
+    const binaryExcuse: AllowEntry = {
+      path,
+      rule: "binary-file",
+      lineSha256: "",
+      reason: "image asset",
+    };
+
+    expect(scan(fsys, [path], defaultRules(), BLOCKED, []).map(formatFinding)).toEqual([
+      "docs/***-notes.md:0: blocked-word",
+      "docs/***-notes.md:0: binary-file",
+    ]);
+    expect(
+      scan(fsys, [path], defaultRules(), BLOCKED, [binaryExcuse]).map(formatFinding),
+    ).toEqual(["docs/***-notes.md:0: blocked-word"]);
+    expect(validateAllow([binaryExcuse], fsys, [path], BLOCKED)).toEqual([]);
+  });
+
+  const RULE_SWITCH_ROWS: Array<{ label: string; rules: Rule[]; reported: boolean }> = [
+    { label: "with blocked-word switched off, a blocked-word path is no finding", rules: ["home-path"], reported: false },
+    { label: "with blocked-word switched on, a blocked-word path is one finding", rules: ["blocked-word"], reported: true },
+  ];
+
+  it.each(RULE_SWITCH_ROWS)("TestBlockedWordPathFollowsItsRuleSwitch: $label", ({ rules, reported }) => {
+    const path = `docs/${NAME}-notes.md`;
+    const found = scan(memorySource({ [path]: CLEAN }), [path], rules, BLOCKED, []);
+
+    expect(found.map(formatFinding)).toEqual(
+      reported ? ["docs/***-notes.md:0: blocked-word"] : [],
+    );
   });
 });
 
