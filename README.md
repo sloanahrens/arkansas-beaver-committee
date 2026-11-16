@@ -119,8 +119,9 @@ The repository carries the parts the deploy runner reads:
   digest staging serves to the prod site and verifies that. The release bot
   reads the staging workflow's `integration` job as "this commit is green on
   staging".
-- `scripts/release/` is a verbatim copy from the devops system; its provenance
-  and wiring are described in `scripts/README.md`.
+- `scripts/release/` holds the two release helpers the deploy workflows call
+  (`mint_token.sh` and `lib.sh`), verbatim copies from the devops system; their
+  provenance is described in `scripts/README.md`.
 - `deploy/` is the Pulumi program that creates the two Hosting sites.
 
 The Pulumi program is a Go module of its own, so it is outside the Node gate and
