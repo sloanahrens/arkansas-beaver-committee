@@ -24,6 +24,11 @@
 .DS_Store
 *.pem
 
+# seat runtime state, never committed
+.runtime/
+.beads/redirect
+.claude/
+
 # debug
 npm-debug.log*
 yarn-debug.log*
