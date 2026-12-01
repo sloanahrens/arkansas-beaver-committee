@@ -199,10 +199,10 @@ describe("the post-land workflow copy", () => {
     expect(jobs.map((line) => entry(line)[0])).toEqual(["check"]);
   });
 
-  it("runs the check on ci-base", () => {
+  it("runs the check on ci-aux", () => {
     const job = childBlock(topLevelBlock(lines, "jobs"), "check");
 
-    expect(entries(directChildren(job)).get("runs-on")).toBe("ci-base");
+    expect(entries(directChildren(job)).get("runs-on")).toBe("ci-aux");
   });
 
   it("checks out with the default checkout, then runs make gate", () => {
@@ -263,7 +263,7 @@ describe("the pin test refuses continue-on-error", () => {
   it.each([
     {
       level: "job",
-      anchor: "runs-on: ci-base",
+      anchor: "runs-on: ci-aux",
       inserted: "    continue-on-error: true",
     },
     {
