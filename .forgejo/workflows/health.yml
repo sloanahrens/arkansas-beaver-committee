@@ -30,7 +30,7 @@
 #
 # What the file holds, in one line: no cloud credential, and the token the
 # runner gives every job of every workflow for the run's own repository. Both
-# checks run on `runs-on: ci-base`, the runner with no base key mounted on it
+# checks run on `runs-on: ci-aux`, the runner with no base key mounted on it
 # and no cloud credential, because both of them are HTTP reads of a service that
 # is already deployed — the app's own `make integration`, which staging.yml's
 # landing run also runs, and the app's own `make smoke`, the read-only check of a
@@ -211,7 +211,7 @@ jobs:
   # so a run that cannot read the repository is a failed run rather than a green
   # one.
   off:
-    runs-on: ci-base
+    runs-on: ci-aux
     # It reads one file and prints a line, the same job staging.yml's `off` is:
     # the rule's five-minute floor.
     timeout-minutes: 5
@@ -253,7 +253,7 @@ jobs:
   # means the same thing in both files: whatever a `v*` tag push starts there is
   # what this read counts here.
   released:
-    runs-on: ci-base
+    runs-on: ci-aux
     # An app that is off has nothing in prod either, and nothing to read: the
     # job is skipped, and so is the check that needs it.
     needs: off
@@ -365,7 +365,7 @@ jobs:
   # skip nothing can ever contradict is the permanent skip this job exists to
   # prevent. Reading the public file needs no credential.
   unpublished:
-    runs-on: ci-base
+    runs-on: ci-aux
     needs: off
     if: needs.off.outputs.off != 'true'
     # A file test and one HTTP read with its own bound: the rule's floor.
@@ -419,7 +419,7 @@ jobs:
   # a read of the deployed service over HTTP and the app's own suite, and what it
   # writes is a job result.
   staging-integration:
-    runs-on: ci-base
+    runs-on: ci-aux
     needs: off
     # An app that is off is skipped rather than checked, and skipped rather than
     # successful: the job's status is what a reader of the run sees.
@@ -481,7 +481,7 @@ jobs:
   # readiness check is what refuses a smoke target that writes, and an hourly
   # read of a service people are using is why that check exists (bead dv-4qtt.2).
   prod-smoke:
-    runs-on: ci-base
+    runs-on: ci-aux
     # Both, and each for its own reason: `off` is the app that is not there, and
     # `released` is the prod that is not there. An app that is off, or has never
     # released, or whose owner marked prod unpublished (deploy/PROD-NOT-PUBLISHED),
