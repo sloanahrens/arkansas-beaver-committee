@@ -3,6 +3,7 @@
 The public website of the Arkansas Beaver Committee, which promotes beaver
 conservation and helps Arkansas landowners coexist with beavers. It is a static
 Next.js site: `npm run build` writes the pages to `out/` for Firebase Hosting.
+How the parts fit together is in [docs/architecture.md](docs/architecture.md).
 
 ## Running it
 
