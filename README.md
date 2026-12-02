@@ -1,33 +1,29 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Arkansas Beaver Committee
 
-## Getting Started
+The public website of the Arkansas Beaver Committee, which promotes beaver
+conservation and helps Arkansas landowners coexist with beavers. It is a static
+Next.js site: `npm run build` writes the pages to `out/` for Firebase Hosting.
 
-First, run the development server:
+## Running it
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The development server answers at [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Checking and building it
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+make check   # lint and typecheck
+make test    # unit tests
+make build   # static export to out/
+```
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The same checks are available as `npm run lint` and `npm test`, and the build as
+`npm run build`. `make gate` runs all of them (install, lint, typecheck, build,
+test) with no network access, and is the gate the landing runs.
 
 ## Integration tests
 
