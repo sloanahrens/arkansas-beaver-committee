@@ -212,7 +212,7 @@ describe("the post-land workflow copy", () => {
     // The build never calls git describe (it reads GIT_SHA from the
     // environment), so the checkout is the default one: no `with:` block.
     const checkouts = runSteps.filter(
-      (step) => step.size === 1 && step.get("uses") === "actions/checkout@v4"
+      (step) => step.size === 1 && step.get("uses") === "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
     );
     expect(checkouts).toHaveLength(1);
 

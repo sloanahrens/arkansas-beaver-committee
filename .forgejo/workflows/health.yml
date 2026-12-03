@@ -220,7 +220,7 @@ jobs:
       # the same value as a job-level condition.
       off: ${{ steps.off.outputs.off }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           # Only the tree is read, and no later step needs a credential.
           persist-credentials: false
@@ -375,7 +375,7 @@ jobs:
       # does not answer yet. prod-smoke carries the same value as a condition.
       unpublished: ${{ steps.marker.outputs.unpublished }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           # Only the tree is read, and no later step needs a credential.
           persist-credentials: false
@@ -437,7 +437,7 @@ jobs:
     # dv-96nw's incident).
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           # The app's own suite and the Makefile that runs it live in this
           # repository. Nothing here reads a commit, so the checkout carries no
@@ -496,7 +496,7 @@ jobs:
     # reads a handful of paths and waits for nothing.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           # The app's own smoke target and the Makefile that runs it, with no
           # history read and no token left behind.
