@@ -5,6 +5,14 @@ conservation and helps Arkansas landowners coexist with beavers. It is a static
 Next.js site: `npm run build` writes the pages to `out/` for Firebase Hosting.
 How the parts fit together is in [docs/architecture.md](docs/architecture.md).
 
+## Part of Gas Town
+
+This repository is one part of Gas Town, a workspace where agents do the work.
+
+- [the whole system](https://github.com/sloanahrens/gastown/blob/main/docs/overview.md): start here.
+- [gastown](https://github.com/sloanahrens/gastown): the orchestrator that runs the work and lands it.
+- devops (private), no link: the deploy system this site is released through.
+
 ## Running it
 
 ```bash
