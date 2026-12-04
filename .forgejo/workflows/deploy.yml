@@ -26,9 +26,10 @@
 #                     is the identity of the content staging serves.
 #   prod              `release static promote` with that digest: it recomputes the
 #                     digest of staging's live version and refuses unless it is
-#                     the one passed, then clones that version onto
-#                     ${GT_PROJECT}-prod, so prod serves what staging served and
-#                     nothing between the two rebuilds anything. Then verify.
+#                     the one passed, then creates ${GT_PROJECT}-prod if the
+#                     project does not hold it yet and clones that version onto
+#                     it, so prod serves what staging served and nothing between
+#                     the two rebuilds anything. Then verify.
 #   prod-integration  deploy.yml's job, on the CI runner, with SITE_KIND=static.
 # The `release` binary is the one the deploy image carries. The cloud permissions
 # of the publish and promote calls are the static deployer list reviewed in
@@ -87,7 +88,7 @@ env:
   # across Google and the app name can already be taken (abc-staging was). GT_BASE_KEY_FILE
   # is declared on the two jobs that run on the deploy runner, which are the
   # only two that mint a token.
-  GT_APP: abc
+  GT_APP: ${{ github.event.repository.name }}
   GT_PROJECT: gt-abc-m4xq
 
 jobs:
@@ -107,7 +108,7 @@ jobs:
           fi
           printf 'release %s at %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -157,7 +158,7 @@ jobs:
       url: ${{ steps.publish.outputs.url }}
       digest: ${{ steps.publish.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 
@@ -198,7 +199,8 @@ jobs:
         run: release static verify --url "$URL" --sha "$GITHUB_SHA"
 
   # Promote what staging serves to prod. The digest is staging's publish digest;
-  # promote refuses unless the live content of the staging site still hashes to it.
+  # promote refuses unless the live content of the staging site still hashes to
+  # it, and creates the prod site when the project holds none yet.
   prod:
     runs-on: deploy
     needs: staging
@@ -208,7 +210,7 @@ jobs:
     outputs:
       url: ${{ steps.promote.outputs.url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 
@@ -231,7 +233,7 @@ jobs:
           TOKEN_FILE: ${{ steps.token.outputs.token_file }}
         run: |
           set -euo pipefail
-          out="$(release static promote --digest "$DIGEST" --from-site "${GT_PROJECT}-staging" --to-site "${GT_PROJECT}-prod" --token-file "$TOKEN_FILE")" || {
+          out="$(release static promote --digest "$DIGEST" --project "$GT_PROJECT" --from-site "${GT_PROJECT}-staging" --to-site "${GT_PROJECT}-prod" --token-file "$TOKEN_FILE")" || {
             status=$?
             printf '%s\n' "$out"
             exit "$status"
@@ -274,7 +276,7 @@ jobs:
     needs: prod
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 

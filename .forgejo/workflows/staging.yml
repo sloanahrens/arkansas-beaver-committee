@@ -14,8 +14,8 @@
 #                `npm run build` and writes out/; there is no image, no registry
 #                and no docker. out/ reaches the next job as an artifact (v3: this
 #                Forgejo does not serve the v4 artifact protocol).
-#   staging      the only job on the deploy runner, and so the only one that
-#                declares GT_BASE_KEY_FILE. It mints a token, runs
+#   staging      the job on the deploy runner that declares GT_BASE_KEY_FILE (`fresh`
+#                runs there too, for the `release` binary, and declares none). It mints a token, runs
 #                `release static publish` to the site ${GT_PROJECT}-staging, and then
 #                `release static verify`, which polls /version.json for the
 #                commit. The `release` binary is the one the deploy image carries.
@@ -32,9 +32,10 @@
 # too (bead dv-9who brought that template in line): when it cannot read main (no
 # token, no server, a failed or empty ls-remote) it fails the job and everything
 # behind it is skipped, because a run that deploys on an unreadable answer can
-# roll staging back behind a newer landing. The decision logic stays inline, as
-# in staging.yml: it is a copy of that job's step, tested by running the step
-# against a fake git.
+# roll staging back behind a newer landing. The decision is `release fresh`, the
+# same command staging.yml's `fresh` job calls (bead dv-3no9): one Go function
+# with unit tests in cmd/release, and this file carries only the one call. The
+# job runs on the deploy runner, the label that carries the `release` binary.
 #
 # What authorizes a run is main itself, as in staging.yml: main only moves
 # through the gated landing worker, and a commit that is not on main is not
@@ -68,16 +69,16 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # GT_APP is the app's name (its repository's); the integration job names it in
-  # its error. GT_PROJECT is the GCP project fixed when bootstrap created it, not
-  # derived from the name; the staging job derives the site ${GT_PROJECT}-staging
-  # from it, because a Hosting site id is global across Google and the app name
-  # can already be taken.
+  # GT_APP is the app name (its repository name). GT_PROJECT is the GCP project
+  # fixed when bootstrap created it, not derived from the name; the staging job
+  # derives the site ${GT_PROJECT}-staging from it, because a Hosting site id is
+  # global across Google and the app name can already be taken.
   # GT_BASE_KEY_FILE is declared on the `staging` job alone, the one job that
-  # mints a token and publishes; the other jobs run on the CI runner, which
-  # mounts no key. The stack directory, health path and image list staging.yml
+  # mints a token and publishes. `fresh` runs on the deploy runner too, for the
+  # `release` binary, and declares no key; the other jobs run on the CI runner,
+  # which mounts no key. The stack directory, health path and image list staging.yml
   # declares have no reader in this flow and are not declared.
-  GT_APP: abc
+  GT_APP: ${{ github.event.repository.name }}
   GT_PROJECT: gt-abc-m4xq
 
 jobs:
@@ -125,7 +126,7 @@ jobs:
       # the same value as a job-level condition.
       off: ${{ steps.off.outputs.off }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           # Only the tree is read, and no later step needs a credential.
           persist-credentials: false
@@ -153,15 +154,28 @@ jobs:
   # status success, and a superseded run whose three jobs each report success
   # is a commit the release bot reads as deployed and tested.
   #
-  # It runs on the CI runner and holds no key path and no cloud credential: the
-  # read is `git ls-remote` against the repository over HTTP, so it needs no
-  # checkout. What it does hold is the token the runner gives every job of every
-  # workflow for the run's own repository, which is what the read authenticates
-  # with: every app repo is private, so an anonymous `git ls-remote` of one
-  # answers 401 (bead dv-gx2s). It reads nothing and changes nothing, which is what
-  # lets it be the job every other job waits on.
+  # It runs on the deploy runner, the label `staging` runs on, because that
+  # runner carries the `release` binary the one step calls (bead dv-3no9:
+  # deploy-base:cdd6c884e8c7 carries it, ci-base does not). It declares no key
+  # path: no GT_BASE_KEY_FILE, and nothing the step runs reads a key file. What
+  # it holds is the token the runner gives every job of every workflow for the
+  # run's own repository, which the read authenticates with: every app repo is
+  # private, so an anonymous `git ls-remote` of one answers 401 (bead dv-gx2s).
+  # It reads nothing and changes nothing, which is what lets it be the job every
+  # other job waits on.
+  #
+  # Both ways this read can fail deploy-and-test rather than skip. A wrong skip is
+  # invisible -- staging quietly stops tracking main and nothing says so -- while a
+  # wrong deploy publishes a commit that is on main and passed the gate, which is
+  # what a landing run is for. So every way the read can fail ends the job, red,
+  # with the reason on the log; the jobs that need it are then skipped and nothing
+  # is published. A red `fresh` is loud, which a wrong skip of the old kind was not.
   fresh:
-    runs-on: ci-base
+    # Runs on the deploy runner: `release fresh` ships in the deploy image built at or after dv-3no9.
+    # These templates reach an app only through update-app-workflows, after that image is rebuilt and
+    # the operator re-pins it (the pairing rule, dv-93c2); nothing in this repo calls this job.
+    # The deploy runner makes the base key available to every job on it (the runner decision, dv-hf9s); this job declares no key path and reads none.
+    runs-on: deploy
     # An app that is off has nothing to deploy, so there is nothing to compare
     # with main either: the job is skipped, and so is everything that needs it.
     needs: off
@@ -169,7 +183,8 @@ jobs:
     # One `git ls-remote` over HTTP: p95 1s over 142 runs, so the rule leaves it
     # at its five-minute floor, and the bead names five for it. These are
     # staging.yml's figures, which this job's read shares: the same request to the
-    # same server, and the floor is what the rule leaves.
+    # same server, and the floor is what the rule leaves. The read is bounded
+    # inside the command as well.
     timeout-minutes: 5
     outputs:
       # "true" when main has moved past the commit this run was started for.
@@ -177,82 +192,14 @@ jobs:
       # jobs are skipped rather than successful-and-empty.
       stale: ${{ steps.stale.outputs.stale }}
     steps:
-      # Both ways this read can fail deploy-and-test rather than skip. A wrong
-      # skip is invisible -- staging quietly stops tracking main and nothing
-      # says so -- while a wrong deploy publishes a commit that is on main and
-      # passed the gate, which is what a landing run is for.
+      # The decision is `release fresh`, the one implementation both templates
+      # call (bead dv-3no9). It reads refs/heads/main of this repository as the
+      # run, with the token the runner gives the job, and writes stale=false or
+      # stale=true to $GITHUB_OUTPUT. It exits non-zero on every read it cannot
+      # make, and this step fails with it.
       - name: Check whether main has moved past this run's commit
         id: stale
-        run: |
-          set -euo pipefail
-
-          # Read from the repository, not from a checkout: this job makes none,
-          # and the ref in question is the remote's main, not the ref the run
-          # started at. It is read by URL for that reason.
-          #
-          # The read is authenticated as this run, with the token the runner
-          # gives every job of every workflow for the run's own repository —
-          # nothing is minted for it, no key path is read, and it opens this
-          # repository and no other. Every app repo is private, so an anonymous
-          # `git ls-remote` of main answers 401 (bead dv-gx2s).
-          #
-          # An answer this job cannot read is not an answer, and it is not a
-          # reason to deploy: a landing that deploys on a failed read can roll
-          # staging back behind a newer landing that already published. So every
-          # way the read can fail ends the job, red, with the reason on the log;
-          # the jobs that need it are then skipped and nothing is published. A
-          # red `fresh` is loud, which a wrong skip of the old kind was not.
-          if [[ -z ${GITHUB_SERVER_URL:-} || -z ${GITHUB_REPOSITORY:-} ]]; then
-            printf '::error::the runner names no server or repository, so main cannot be read\n'
-            printf 'nothing is deployed for %s: a run that cannot tell whether it is current deploys nothing\n' "$GITHUB_SHA"
-            exit 1
-          fi
-          remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-
-          if [[ -z ${GITHUB_TOKEN:-} ]]; then
-            printf '::error::this runner gave the job no token, so main cannot be read\n'
-            printf 'nothing is deployed for %s: a run that cannot tell whether it is current deploys nothing\n' "$GITHUB_SHA"
-            exit 1
-          fi
-
-          # git takes the token as basic auth, so the header is
-          # `Authorization: Basic base64(<user>:<token>)` -- and the user does not
-          # matter: on this server a non-empty password is read as the token and
-          # is looked up on its own, so the name below is the one
-          # actions/checkout uses for a server deployment rather than an account
-          # this file has to know (services/auth/basic.go, GetRunningTaskByToken).
-          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
-
-          # The header reaches git as an environment value of this step's shell
-          # -- GIT_CONFIG_* is git's own way to set one config value -- and never
-          # as a word of any command's argument list. That is all it does: it
-          # keeps the token out of the arguments a process listing shows and out
-          # of this log (2>/dev/null drops git's own output, where a URL it
-          # prints would be the one place the run could leak anything). A process
-          # of this step's own user can still read this step's environment.
-          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
-          export GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
-          if ! out=$(git ls-remote "$remote" refs/heads/main 2>/dev/null); then
-            printf '::error::could not read main from %s\n' "$remote"
-            printf 'nothing is deployed for %s: a run that cannot tell whether it is current deploys nothing\n' "$GITHUB_SHA"
-            exit 1
-          fi
-
-          main=${out%%[[:space:]]*}
-          if [[ -z $main ]]; then
-            printf '::error::%s answered no sha for refs/heads/main\n' "$remote"
-            printf 'nothing is deployed for %s: a run that cannot tell whether it is current deploys nothing\n' "$GITHUB_SHA"
-            exit 1
-          fi
-          if [[ $main != "$GITHUB_SHA" ]]; then
-            printf '::notice::main is at %s and this run is for %s\n' "$main" "$GITHUB_SHA"
-            printf 'a newer landing has superseded this run; nothing is deployed and nothing is tested\n'
-            printf 'stale=true\n' >>"${GITHUB_OUTPUT:-/dev/null}"
-            exit 0
-          fi
-
-          printf 'main is still at %s; this run deploys and tests it\n' "$GITHUB_SHA"
-          printf 'stale=false\n' >>"${GITHUB_OUTPUT:-/dev/null}"
+        run: release fresh >>"${GITHUB_OUTPUT:-/dev/null}"
 
   # Build the static site of the commit main is at. This job runs on the CI
   # runner and holds no key: a build is npm and nothing else, there is no image,
@@ -270,7 +217,7 @@ jobs:
     # fail a healthy landing.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 
@@ -307,7 +254,7 @@ jobs:
       url: ${{ steps.publish.outputs.url }}
       digest: ${{ steps.publish.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 
@@ -365,7 +312,7 @@ jobs:
     if: needs.off.outputs.off != 'true' && needs.fresh.outputs.stale != 'true'
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 
