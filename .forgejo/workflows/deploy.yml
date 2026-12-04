@@ -88,7 +88,7 @@ env:
   # across Google and the app name can already be taken (abc-staging was). GT_BASE_KEY_FILE
   # is declared on the two jobs that run on the deploy runner, which are the
   # only two that mint a token.
-  GT_APP: ${{ github.event.repository.name }}
+  GT_APP: abc
   GT_PROJECT: gt-abc-m4xq
 
 jobs:

@@ -78,7 +78,7 @@ env:
   # `release` binary, and declares no key; the other jobs run on the CI runner,
   # which mounts no key. The stack directory, health path and image list staging.yml
   # declares have no reader in this flow and are not declared.
-  GT_APP: ${{ github.event.repository.name }}
+  GT_APP: abc
   GT_PROJECT: gt-abc-m4xq
 
 jobs:
