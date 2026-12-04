@@ -4,6 +4,7 @@
 # Each row excuses only the rule's matches on that one line; a row whose line
 # changes is stale and fails TestNoOperatorNameInTree. Keep reasons free of any
 # name the scan blocks.
+deploy/params.json	home-path	d591f3b3b011210626fb6697dd974e9f32dbcf8886dfb350154654812d8771f8	CI runner service-account key path on the macOS runner, not an operator home directory; the same runtime location deploy.yml reads, copied into the per-app params file; changed only by a deploy change.	deploy/params.json:3
 scripts/README.md	blocked-word	ece191f28fb0d136b8f715d9e2eff387f6bdb3353bb49a42baf93525de738474	Forge clone URL: the forge account is part of the address, not prose (class 3); renaming it in the URL breaks the clone.
 .forgejo/workflows/deploy.yml	home-path	533de1d9523278f2fdd02db6a46a1b211cc0dcd32dc84e04575e8d13ebdbd28a	CI runner service-account key path on the macOS runner, not an operator home directory; a runtime location the workflow reads, changed only by a deploy change.	.forgejo/workflows/deploy.yml:156
 .forgejo/workflows/staging.yml	home-path	533de1d9523278f2fdd02db6a46a1b211cc0dcd32dc84e04575e8d13ebdbd28a	CI runner service-account key path on the macOS runner, not an operator home directory; a runtime location the workflow reads, changed only by a deploy change.	.forgejo/workflows/staging.yml:252
