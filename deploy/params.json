@@ -1,0 +1,14 @@
+{
+  "projectId": "gt-abc-m4xq",
+  "baseKeyFile": "/Users/gt-cloud/.config/gt/base-key.json",
+  "stagingUrl": "https://gt-abc-m4xq-staging.web.app",
+  "prodUrl": "https://gt-abc-m4xq-prod.web.app",
+  "registryUrl": "forgejo:3000",
+  "secretsProvider": "gcpkms://projects/gt-abc-m4xq/locations/us-central1/keyRings/pulumi/cryptoKeys/secrets",
+  "pulumiEncryptedKey": {
+    "staging": "CiQAEhzh89v2SCiTG/fu88ytny9H4inEBCmbt72dKrCAdX4DUV4SSQAffClyI/0gdDAXovgA44DCi2yz8hpZR6F0nWYBBcEf60bAyIf1d3wNNbNIZV9f3kMiVL/kLsNTb1CaDd3EtCvFjiaSva7bL6Q=",
+    "prod": "CiQAEhzh86fPQflgmutRy1pRR0UkbjKpJJjyZhhUgMMffVzqnx8SSQAffClyBCPaZ1DzZbKilyXt8xSDcoduUQGvMsj1kdDXIuZI60ron+xl/5WUATgACSDkp59VkpLeVX2IasreTMl/dRlGH2OHKTI="
+  },
+  "readmeLiveUrls": [],
+  "appName": "abc"
+}
