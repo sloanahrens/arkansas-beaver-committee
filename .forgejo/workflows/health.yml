@@ -118,7 +118,7 @@ on:
   # field as five plain cron fields and takes no expression here, so an app's
   # offset is written into the file rather than derived from its name.
   schedule:
-    - cron: "17 * * * *"
+    - cron: "47 * * * *"
 
   # And by hand: the question "is it up *now*", after something changed in the
   # app or in the world, without waiting for the hour. It is safe at any ref
