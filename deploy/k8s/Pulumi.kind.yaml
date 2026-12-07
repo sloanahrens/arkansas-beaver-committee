@@ -1,0 +1,3 @@
+config:
+  abc:app: abc
+  abc:image.app: forgejo:3000/bot-registry/arkansas-beaver-committee/app@sha256:0000000000000000000000000000000000000000000000000000000000000000

@@ -38,6 +38,7 @@ gate: ci-install check build test
 # `gate`, which must not need the Go toolchain, and no workflow runs it.
 deploy-check:
 	cd deploy && go test ./... && go vet ./...
+	cd deploy/k8s && go test ./... && go vet ./...
 
 # The integration tier, against a deployment rather than in the gate:
 #   make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]
