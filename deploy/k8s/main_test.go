@@ -81,14 +81,37 @@ func TestProgramDeploysTheWebService(t *testing.T) {
 	if !ok {
 		t.Fatalf("the program created no web Deployment")
 	}
-	c := dep.Inputs.Mappable()["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
-	if got := c["image"]; got != cfg["abc:image.app"] {
+	spec := dep.Inputs.Mappable()
+	if got := at(t, spec, "spec", "template", "spec", "containers", 0, "image"); got != cfg["abc:image.app"] {
 		t.Errorf("the web container's image = %v, want the pinned %q", got, cfg["abc:image.app"])
 	}
-	if got := c["ports"].([]any)[0].(map[string]any)["containerPort"]; got != float64(8080) {
+	if got := at(t, spec, "spec", "template", "spec", "containers", 0, "ports", 0, "containerPort"); got != float64(8080) {
 		t.Errorf("the web container's port = %v, want 8080", got)
 	}
-	if got := c["readinessProbe"].(map[string]any)["httpGet"].(map[string]any)["path"]; got != "/" {
+	if got := at(t, spec, "spec", "template", "spec", "containers", 0, "readinessProbe", "httpGet", "path"); got != "/" {
 		t.Errorf("the web container's health path = %v, want /", got)
 	}
+}
+
+// at walks a rendered object by map keys and list indexes, and fails the test
+// naming the step that is not there.
+func at(t *testing.T, v any, path ...any) any {
+	t.Helper()
+	for i, step := range path {
+		switch key := step.(type) {
+		case string:
+			m, ok := v.(map[string]any)
+			if !ok || m[key] == nil {
+				t.Fatalf("the rendered object has no %v", path[:i+1])
+			}
+			v = m[key]
+		case int:
+			list, ok := v.([]any)
+			if !ok || key >= len(list) {
+				t.Fatalf("the rendered object has no %v", path[:i+1])
+			}
+			v = list[key]
+		}
+	}
+	return v
 }
