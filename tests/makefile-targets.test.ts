@@ -315,23 +315,79 @@ describe("the gate", () => {
   });
 });
 
-describe("the deploy-check target", () => {
-  it("runs the deploy module's own two commands", () => {
-    // The deploy program is a Go module of its own, and this target is the
-    // command a bead gated on it is verified with: what it plans has to be
-    // the module's own `go test` and `go vet`, in the module's own directory.
-    const lines = plan("deploy-check");
+// The deploy-check contract, read from the Makefile's text: these tests start
+// neither make nor go, because the target's commands need the Go toolchain.
+const MAKEFILE = readFileSync(join(ROOT, "Makefile"), "utf8");
 
-    expect(lines).toContain("cd deploy && go test ./... && go vet ./...");
+/** A target's rule line and the tab-indented recipe lines under it. */
+function targetInMakefile(name: string): string[] {
+  const lines = MAKEFILE.split("\n");
+  const at = lines.findIndex((line) => line.startsWith(`${name}:`));
+  if (at === -1) throw new Error(`the Makefile has no ${name} target`);
+  const end = lines.findIndex((line, i) => i > at && !line.startsWith("\t"));
+  return lines.slice(at, end === -1 ? undefined : end);
+}
+
+// Every go command of deploy-check runs with this environment. GOPROXY carries
+// the params file's registry URL, checked there rather than restated here: the
+// account in it is the forge account, which the hygiene scan blocks.
+const REGISTRY_ENV =
+  "GOPROXY='$(GOPROXY)' GOPRIVATE=gt.local GONOPROXY=none GONOSUMDB=gt.local";
+
+describe("the deploy-check target", () => {
+  it("reads the registry URL from deploy/params.json", () => {
+    const params = JSON.parse(
+      readFileSync(join(ROOT, "deploy/params.json"), "utf8")
+    );
+    expect(params.goModuleRegistryUrl).toMatch(
+      /^http:\/\/forgejo:3000\/api\/packages\/[a-z0-9]+\/go$/
+    );
+    expect(MAKEFILE).toMatch(/^PARAMS_FILE \?= deploy\/params\.json$/m);
+    expect(MAKEFILE).toMatch(
+      /^REGISTRY_URL = .*goModuleRegistryUrl.*\$\(PARAMS_FILE\)/m
+    );
+    expect(MAKEFILE).toMatch(
+      /^GOPROXY \?= \$\(REGISTRY_URL\),https:\/\/proxy\.golang\.org,direct$/m
+    );
+  });
+
+  it.each([
+    ["deploy", "\tcd deploy && "],
+    ["deploy/k8s", "\tcd deploy/k8s && "],
+  ])("runs every go command in %s with the registry environment", (dir, prefix) => {
+    const recipe = targetInMakefile("deploy-check").find((line) =>
+      line.startsWith(prefix)
+    );
+    if (recipe === undefined) throw new Error(`no ${dir} recipe line`);
+    expect(recipe.match(/go (test|vet)/g)).toHaveLength(2);
+    expect(recipe).toContain(`${REGISTRY_ENV} go test ./...`);
+    expect(recipe).toContain(`${REGISTRY_ENV} go vet ./...`);
+    expect(recipe).not.toContain("GOFLAGS");
+  });
+
+  it("depends on check-registry-url, which names the params file and the key", () => {
+    expect(targetInMakefile("deploy-check")[0].split(/\s+/)).toContain(
+      "check-registry-url"
+    );
+    const check = targetInMakefile("check-registry-url").join("\n");
+    expect(check).toContain("$(PARAMS_FILE)");
+    expect(check).toContain("goModuleRegistryUrl");
   });
 
   it("is not run by the gate", () => {
-    // `make gate` is Node-only and has to keep working where no Go toolchain
-    // is installed, so the module's checks stay out of it.
-    const lines = plan("gate").join("\n");
-
-    expect(lines).not.toContain("go test");
-    expect(lines).not.toContain("go vet");
-    expect(lines).not.toContain("deploy-check");
+    // Neither the gate nor any target it reaches may need the Go toolchain.
+    const pending = ["gate"];
+    const seen = new Set<string>();
+    while (pending.length > 0) {
+      const name = pending.pop() as string;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const [rule, ...recipe] = targetInMakefile(name);
+      expect(rule).not.toContain("deploy-check");
+      expect(recipe.join("\n")).not.toMatch(/\bgo (test|vet)\b/);
+      pending.push(
+        ...rule.replace(/^[^:]+:/, "").trim().split(/\s+/).filter(Boolean)
+      );
+    }
   });
 });
