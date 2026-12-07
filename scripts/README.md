@@ -3,9 +3,10 @@
 ## scripts/release
 
 Two files remain in `scripts/release/`: `mint_token.sh` and `lib.sh`. They are
-verbatim copies of the devops repository's `scripts/release/` files at commit
-`cb691625d5ac5fba3f63f898ea54aec970dd84f2`, kept byte for byte with the source's
-file mode. `deploy.yml` and `staging.yml` call `mint_token.sh`, which sources
+verbatim copies of the devops repository's `scripts/release/` files at tag
+`v0.1.7`, kept byte for byte with the source's file mode. That is the version
+`deploy/go.mod` requires, so a pin bump there refreshes both the scripts and
+this note. `deploy.yml` and `staging.yml` call `mint_token.sh`, which sources
 `lib.sh`.
 
 The site is static files on Hosting, so the container build, push, preview,
@@ -14,7 +15,7 @@ removed. Re-copy and re-check the two files together when the pin moves:
 
 ```sh
 git clone http://forgejo:3000/sloan/devops.git /tmp/devops-src
-git -C /tmp/devops-src checkout cb691625d5ac5fba3f63f898ea54aec970dd84f2
+git -C /tmp/devops-src checkout v0.1.7
 diff scripts/release/lib.sh /tmp/devops-src/scripts/release/lib.sh
 diff scripts/release/mint_token.sh /tmp/devops-src/scripts/release/mint_token.sh
 ```
