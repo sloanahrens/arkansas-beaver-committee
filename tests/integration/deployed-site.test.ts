@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  describeRequestFailure,
   readIntegrationTarget,
+  REQUEST_TIMEOUT_MS,
   staticPageProblems,
   staticVersionProblems,
   targetUrl,
@@ -15,9 +17,6 @@ import { headingText, titleText } from "../support/html";
 // readIntegrationTarget wrote, which names the variable and the fix.
 const target = readIntegrationTarget();
 
-/** How long one request may take before its check calls it a failure. */
-const REQUEST_TIMEOUT_MS = 15_000;
-
 // What the pages are expected to say, taken from the same source the gate's
 // tests read (tests/pages.test.tsx, src/app/layout.tsx and the pages).
 const HOME_HEADING = "Restoring Arkansas Waterways with Nature's Engineers";
@@ -30,15 +29,15 @@ const CONTACT_HEADING = "Contact Us";
  */
 async function get(path: string): Promise<Response> {
   const url = targetUrl(target.baseUrl, path);
+  const startedAt = performance.now();
   try {
     return await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  } catch (cause) {
-    // A bare fetch failure says "fetch failed" and names neither the URL nor
-    // the time it was given. This is the line a red CI job has to carry.
-    const reason = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(
-      `GET ${url} got no answer within ${REQUEST_TIMEOUT_MS / 1000} s: ${reason}`
-    );
+  } catch (error) {
+    // A bare fetch failure says "fetch failed" and names neither the URL, the
+    // time it was given nor the real reason in its cause. This is the line a
+    // red CI job has to carry.
+    const elapsedMs = Math.round(performance.now() - startedAt);
+    throw new Error(describeRequestFailure(url, elapsedMs, error));
   }
 }
 

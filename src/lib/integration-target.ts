@@ -95,6 +95,37 @@ export function targetUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
 }
 
+/** How long a request may wait, and how far a failure's cause chain is followed. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+const MAX_CAUSE_DEPTH = 5;
+
+/** One error's code and message, then what caused it and what an AggregateError gathered. */
+function describeError(error: unknown, depth: number): string {
+  if (!(error instanceof Error)) return String(error);
+  const raw = (error as { code?: unknown }).code;
+  const code = typeof raw === "string" && raw !== "" ? raw : null;
+  const label = code === null ? error.message : `${code}: ${error.message}`;
+  const nested: string[] = [];
+  if (error instanceof AggregateError) {
+    for (const entry of error.errors) nested.push(describeError(entry, depth));
+  }
+  if (error.cause !== undefined && error.cause !== null && depth < MAX_CAUSE_DEPTH) {
+    nested.push(describeError(error.cause, depth + 1));
+  }
+  if (nested.length === 0) return label;
+  if (label === "") return nested.join("; ");
+  return `${label} (caused by ${nested.join("; ")})`;
+}
+
+/** The line the integration tier throws for a failed request: the URL, how long it took, and the error with its cause chain. */
+export function describeRequestFailure(url: string, elapsedMs: number, error: unknown): string {
+  const outcome =
+    error instanceof Error && error.name === "TimeoutError"
+      ? `got no answer within ${REQUEST_TIMEOUT_MS / 1000} s`
+      : `failed after ${elapsedMs} ms`;
+  return `GET ${url} ${outcome}: ${describeError(error, 0)}`;
+}
+
 /** A commit id, as a git short sha or the full 40-character object name. */
 const SHORTEST_COMMIT = 7;
 

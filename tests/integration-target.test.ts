@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   IntegrationTargetError,
   PUBLIC_PAGES,
+  describeRequestFailure,
   isSameCommit,
   readIntegrationTarget,
   staticPageProblems,
@@ -148,6 +149,34 @@ describe("targetUrl", () => {
     expect(targetUrl("https://example.com/staging", "/contact")).toBe(
       "https://example.com/staging/contact"
     );
+  });
+});
+
+describe("describeRequestFailure", () => {
+  const url = "https://abc-staging.example.run/version.json";
+  const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
+  const aggregate = new AggregateError([coded("ETIMEDOUT", "Connect Timeout Error"), coded("ENETUNREACH", "connect ENETUNREACH 2600:1::1:443")], "all addresses failed");
+  const deep = new Error("top", { cause: new Error("c1", { cause: new Error("c2", { cause: new Error("c3", { cause: new Error("c4", { cause: new Error("c5", { cause: new Error("c6") }) }) }) }) }) });
+
+  it.each([
+    { what: "a coded cause",
+      error: new TypeError("fetch failed", { cause: coded("ETIMEDOUT", "Connect Timeout Error") }),
+      want: `GET ${url} failed after 380 ms: fetch failed (caused by ETIMEDOUT: Connect Timeout Error)` },
+    { what: "an AggregateError cause",
+      error: new TypeError("fetch failed", { cause: aggregate }),
+      want: `GET ${url} failed after 380 ms: fetch failed (caused by all addresses failed (caused by ETIMEDOUT: Connect Timeout Error; ENETUNREACH: connect ENETUNREACH 2600:1::1:443))` },
+    { what: "an AggregateError with no message of its own",
+      error: new TypeError("fetch failed", { cause: new AggregateError([coded("ETIMEDOUT", "Connect Timeout Error")]) }),
+      want: `GET ${url} failed after 380 ms: fetch failed (caused by ETIMEDOUT: Connect Timeout Error)` },
+    { what: "a cause chain past five levels",
+      error: deep,
+      want: `GET ${url} failed after 380 ms: top (caused by c1 (caused by c2 (caused by c3 (caused by c4 (caused by c5)))))` },
+    { what: "a TimeoutError",
+      error: new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+      want: `GET ${url} got no answer within 15 s: The operation was aborted due to timeout` },
+    { what: "a value that is not an Error", error: "boom", want: `GET ${url} failed after 380 ms: boom` },
+  ])("describes $what", ({ error, want }) => {
+    expect(describeRequestFailure(url, 380, error)).toBe(want);
   });
 });
 
