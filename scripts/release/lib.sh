@@ -729,7 +729,7 @@ require_key_file() {
   mode=$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null || true)
   if [[ -z $mode ]]; then
     warn "cannot read the permissions of $file; it must be mode 600"
-  elif (( (0$mode & 007) != 0 )); then
+  elif (( (0$mode & 077) != 0 )); then
     die "base key file is readable by group or other: $file (mode $mode, want 600)"
   fi
 
