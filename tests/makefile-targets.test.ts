@@ -20,11 +20,13 @@ import { readSmokeTarget } from "@/lib/smoke-target";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /**
- * The variables the tiers read from the environment, which no test here takes
+ * The variables a target reads from the environment, which no test here takes
  * from outside: a run under test is handed its own, and the assertions below
  * about what an unnamed run gets do not depend on the developer's shell.
+ * GOPROXY is here because one test executes check-registry-url's refusal, which
+ * only fires when the caller set no GOPROXY.
  */
-const TIER_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL"];
+const SCRUBBED_VARS = ["STAGING_URL", "EXPECT_SHA", "PROD_URL", "GOPROXY"];
 
 /** The deployment the integration plans below are made for. */
 const TIER_URL = "https://x.example";
@@ -38,7 +40,7 @@ const SMOKE_URL = "https://smoke.example";
  */
 function makeEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  for (const name of TIER_VARS) delete env[name];
+  for (const name of SCRUBBED_VARS) delete env[name];
   return env;
 }
 
@@ -315,23 +317,109 @@ describe("the gate", () => {
   });
 });
 
+// The deploy-check contract. `make -n` plans the recipes without running the
+// Go toolchain, and the refusal test runs only `check-registry-url`, so no test
+// here runs go or fetches a module.
 describe("the deploy-check target", () => {
-  it("runs the deploy module's own two commands", () => {
-    // The deploy program is a Go module of its own, and this target is the
-    // command a bead gated on it is verified with: what it plans has to be
-    // the module's own `go test` and `go vet`, in the module's own directory.
-    const lines = plan("deploy-check");
+  // The registry URL the committed params file names, read here rather than
+  // restated: the account in it is the forge account, which the hygiene scan
+  // blocks outside that file.
+  const params = JSON.parse(
+    readFileSync(join(ROOT, "deploy/params.json"), "utf8")
+  );
+  const REGISTRY_ENV = `GOPROXY='${params.goModuleRegistryUrl},https://proxy.golang.org,direct' GOPRIVATE=gt.local GONOPROXY=none GONOSUMDB=gt.local`;
 
-    expect(lines).toContain("cd deploy && go test ./... && go vet ./...");
+  it("reads the registry URL from deploy/params.json", () => {
+    expect(params.goModuleRegistryUrl).toMatch(
+      /^http:\/\/forgejo:3000\/api\/packages\/[a-z0-9]+\/go$/
+    );
+  });
+
+  it.each([
+    ["deploy", "cd deploy && "],
+    ["deploy/k8s", "cd deploy/k8s && "],
+  ])("runs every go command in %s with the registry environment", (dir, prefix) => {
+    const line = plan("deploy-check").find((planned) =>
+      planned.startsWith(prefix)
+    );
+    if (line === undefined) throw new Error(`no ${dir} recipe line`);
+    expect(line).toBe(
+      `${prefix}${REGISTRY_ENV} go test ./... && ${REGISTRY_ENV} go vet ./...`
+    );
+    expect(line).not.toContain("GOFLAGS");
+  });
+
+  it("depends on check-registry-url", () => {
+    expect(readFileSync(join(ROOT, "Makefile"), "utf8")).toMatch(
+      /^deploy-check:\s*check-registry-url$/m
+    );
+  });
+
+  it("defines the registry settings once, in DEPLOY_GO_ENV, and every go command uses it", () => {
+    // `make -n` expands the variable, so its plan cannot tell one definition
+    // from the same settings copied into each line; the file is what holds
+    // them in one place. The recipes reach them by name, and the settings
+    // themselves are spelled out nowhere else.
+    const makefile = readFileSync(join(ROOT, "Makefile"), "utf8");
+
+    expect(makefile.match(/^DEPLOY_GO_ENV\s*=/gm)).toHaveLength(1);
+    expect(makefile.match(/GONOPROXY=none/g)).toHaveLength(1);
+    expect(makefile.match(/\$\(DEPLOY_GO_ENV\) go (test|vet) \.\/\.\.\./g)).toHaveLength(4);
+    expect(makefile.match(/\bgo (test|vet) \.\/\.\.\./g)).toHaveLength(4);
+  });
+
+  it.each([
+    {
+      name: "refuses a params file that names no goModuleRegistryUrl, naming the file and the key",
+      params: "keyless",
+      goproxy: undefined,
+      accepts: false,
+    },
+    {
+      name: "accepts the committed deploy/params.json",
+      params: "committed",
+      goproxy: undefined,
+      accepts: true,
+    },
+    {
+      name: "accepts a keyless params file when the caller passes GOPROXY",
+      params: "keyless",
+      goproxy: "https://proxy.example,direct",
+      accepts: true,
+    },
+  ])("$name", ({ params, goproxy, accepts }) => {
+    const dir = mkdtempSync(join(tmpdir(), "makefile-targets-"));
+    try {
+      const paramsFile =
+        params === "committed"
+          ? join(ROOT, "deploy/params.json")
+          : join(dir, "params.json");
+      if (params === "keyless") writeFileSync(paramsFile, "{}\n");
+
+      const assignments = [`PARAMS_FILE=${paramsFile}`];
+      if (goproxy !== undefined) assignments.push(`GOPROXY=${goproxy}`);
+
+      const { status, output } = make(["check-registry-url", ...assignments]);
+
+      if (accepts) {
+        expect(status).toBe(0);
+      } else {
+        expect(status).not.toBe(0);
+        expect(output).toContain(paramsFile);
+        expect(output).toContain("goModuleRegistryUrl");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("is not run by the gate", () => {
-    // `make gate` is Node-only and has to keep working where no Go toolchain
-    // is installed, so the module's checks stay out of it.
+    // The gate installs and builds Node only, so it must work where no Go
+    // toolchain is installed: it neither reaches deploy-check nor plans a go
+    // command.
     const lines = plan("gate").join("\n");
 
-    expect(lines).not.toContain("go test");
-    expect(lines).not.toContain("go vet");
     expect(lines).not.toContain("deploy-check");
+    expect(lines).not.toMatch(/\bgo (test|vet)\b/);
   });
 });

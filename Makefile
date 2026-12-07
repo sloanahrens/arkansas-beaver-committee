@@ -1,4 +1,4 @@
-.PHONY: install ci-install build start lint typecheck check test presubmit gate deploy-check integration integration-url-check integration-prod integration-prod-url-check smoke smoke-url-check
+.PHONY: install ci-install build start lint typecheck check test presubmit gate deploy-check check-registry-url integration integration-url-check integration-prod integration-prod-url-check smoke smoke-url-check
 
 install:
 	npm install
@@ -36,9 +36,31 @@ gate: ci-install check build test
 # The recipe is that header's own command, and it is what a bead gated on
 # `make deploy-check` is verified with by hand. It is not a prerequisite of
 # `gate`, which must not need the Go toolchain, and no workflow runs it.
-deploy-check:
-	cd deploy && go test ./... && go vet ./...
-	cd deploy/k8s && go test ./... && go vet ./...
+#
+# The pinned gt.local/devops library is on no public proxy: the registry is the
+# organisation's Forgejo, whose address is the params file's goModuleRegistryUrl
+# key. Every go command below runs with that proxy and with the checksum
+# database skipping gt.local, so an empty module cache still fetches the library.
+PARAMS_FILE ?= deploy/params.json
+REGISTRY_URL = $(shell sed -nE 's/.*"goModuleRegistryUrl"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' '$(PARAMS_FILE)' 2>/dev/null)
+GOPROXY ?= $(REGISTRY_URL),https://proxy.golang.org,direct
+DEPLOY_GO_ENV = GOPROXY='$(GOPROXY)' GOPRIVATE=gt.local GONOPROXY=none GONOSUMDB=gt.local
+
+deploy-check: check-registry-url
+	cd deploy && $(DEPLOY_GO_ENV) go test ./... && $(DEPLOY_GO_ENV) go vet ./...
+	cd deploy/k8s && $(DEPLOY_GO_ENV) go test ./... && $(DEPLOY_GO_ENV) go vet ./...
+
+# Refuse a run whose params file names no registry URL and whose caller set no
+# GOPROXY, before any go command runs: without a proxy for the pinned gt.local
+# library the checks pass only where it is already cached. The message names
+# the file and the key to set.
+check-registry-url:
+	@if [ -z '$(strip $(REGISTRY_URL))' ] && [ -z '$(filter environment command,$(origin GOPROXY))' ]; then \
+		printf '%s\n' \
+			'$(PARAMS_FILE) names no goModuleRegistryUrl, and GOPROXY is not set.' \
+			'Set goModuleRegistryUrl in $(PARAMS_FILE), or pass GOPROXY=<registry URL>.' >&2; \
+		exit 1; \
+	fi
 
 # The integration tier, against a deployment rather than in the gate:
 #   make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]
