@@ -355,24 +355,51 @@ describe("the deploy-check target", () => {
     );
   });
 
+  it("defines the registry settings once, in DEPLOY_GO_ENV, and every go command uses it", () => {
+    // `make -n` expands the variable, so its plan cannot tell one definition
+    // from the same settings copied into each line; the file is what holds
+    // them in one place. The recipes reach them by name, and the settings
+    // themselves are spelled out nowhere else.
+    const makefile = readFileSync(join(ROOT, "Makefile"), "utf8");
+
+    expect(makefile.match(/^DEPLOY_GO_ENV\s*=/gm)).toHaveLength(1);
+    expect(makefile.match(/GONOPROXY=none/g)).toHaveLength(1);
+    expect(makefile.match(/\$\(DEPLOY_GO_ENV\) go (test|vet) \.\/\.\.\./g)).toHaveLength(4);
+    expect(makefile.match(/\bgo (test|vet) \.\/\.\.\./g)).toHaveLength(4);
+  });
+
   it.each([
     {
       name: "refuses a params file that names no goModuleRegistryUrl, naming the file and the key",
+      params: "keyless",
+      goproxy: undefined,
       accepts: false,
     },
-    { name: "accepts the committed deploy/params.json", accepts: true },
-  ])("$name", ({ accepts }) => {
+    {
+      name: "accepts the committed deploy/params.json",
+      params: "committed",
+      goproxy: undefined,
+      accepts: true,
+    },
+    {
+      name: "accepts a keyless params file when the caller passes GOPROXY",
+      params: "keyless",
+      goproxy: "https://proxy.example,direct",
+      accepts: true,
+    },
+  ])("$name", ({ params, goproxy, accepts }) => {
     const dir = mkdtempSync(join(tmpdir(), "makefile-targets-"));
     try {
-      const paramsFile = accepts
-        ? join(ROOT, "deploy/params.json")
-        : join(dir, "params.json");
-      if (!accepts) writeFileSync(paramsFile, "{}\n");
+      const paramsFile =
+        params === "committed"
+          ? join(ROOT, "deploy/params.json")
+          : join(dir, "params.json");
+      if (params === "keyless") writeFileSync(paramsFile, "{}\n");
 
-      const { status, output } = make([
-        "check-registry-url",
-        `PARAMS_FILE=${paramsFile}`,
-      ]);
+      const assignments = [`PARAMS_FILE=${paramsFile}`];
+      if (goproxy !== undefined) assignments.push(`GOPROXY=${goproxy}`);
+
+      const { status, output } = make(["check-registry-url", ...assignments]);
 
       if (accepts) {
         expect(status).toBe(0);

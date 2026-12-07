@@ -44,10 +44,11 @@ gate: ci-install check build test
 PARAMS_FILE ?= deploy/params.json
 REGISTRY_URL = $(shell sed -nE 's/.*"goModuleRegistryUrl"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' '$(PARAMS_FILE)' 2>/dev/null)
 GOPROXY ?= $(REGISTRY_URL),https://proxy.golang.org,direct
+DEPLOY_GO_ENV = GOPROXY='$(GOPROXY)' GOPRIVATE=gt.local GONOPROXY=none GONOSUMDB=gt.local
 
 deploy-check: check-registry-url
-	cd deploy && GOPROXY='$(GOPROXY)' GOPRIVATE=gt.local GONOPROXY=none GONOSUMDB=gt.local go test ./... && GOPROXY='$(GOPROXY)' GOPRIVATE=gt.local GONOPROXY=none GONOSUMDB=gt.local go vet ./...
-	cd deploy/k8s && GOPROXY='$(GOPROXY)' GOPRIVATE=gt.local GONOPROXY=none GONOSUMDB=gt.local go test ./... && GOPROXY='$(GOPROXY)' GOPRIVATE=gt.local GONOPROXY=none GONOSUMDB=gt.local go vet ./...
+	cd deploy && $(DEPLOY_GO_ENV) go test ./... && $(DEPLOY_GO_ENV) go vet ./...
+	cd deploy/k8s && $(DEPLOY_GO_ENV) go test ./... && $(DEPLOY_GO_ENV) go vet ./...
 
 # Refuse a run whose params file names no registry URL and whose caller set no
 # GOPROXY, before any go command runs: without a proxy for the pinned gt.local
