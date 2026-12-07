@@ -1,0 +1,142 @@
+# Image build template for an app repo (bead dv-diaf).
+#
+# Copy this file into an app repo as .forgejo/workflows/images.yml. On a push of a
+# release tag (vX.Y.Z) it builds each image the app releases on the ci-aux
+# runner, logs in to the app's Forgejo registry as bot-registry, pushes each one
+# as forgejo:3000/bot-registry/<app>/<image>:<tag>, and prints one line per image:
+#
+#   IMAGE <name> <tag> <digest>
+#
+# <digest> is sha256:<64 lowercase hex characters>, the digest the registry
+# reports for the image the push stored. That line is the contract: a deploy that
+# pins images by digest reads it, and nothing here prints a tag in its place. The
+# mango kind deploy (bead ma-x1s) is the first reader.
+#
+# The images come from the app's registry entry: apps/<app>.yaml's images: list,
+# which `appsctl env <app>` prints as GT_IMAGES. Each name n builds Dockerfile.n,
+# or Dockerfile for app, from the repository root. The copy in an app repo sets
+# GT_IMAGES to the value that entry prints, as deploy.yml does.
+#
+# The tag is the act that authorizes a build, and the push is the system's: an
+# app release tag (vX.Y.Z on mango and the other app repos) may be pushed by
+# the bot credential (the operator, 2026-10-22), and this run does the rest. devops's
+# own v* tags stay a human own-account push. The first step refuses any ref
+# that is not a release tag, so a branch dispatch fails before the login. The
+# second refuses a release tag whose commit is not on main, which needs the full
+# history the checkout fetches, so a tag on a commit that is not on main fails
+# before the login too.
+#
+# The job holds exactly one secret, REGISTRY_TOKEN: a write:package token for the
+# bot-registry account, passed to docker login on its stdin and never on a
+# command line. A bot may hold it because the global pre-receive hook (bead dv-rcj)
+# lets only the human introduce workflow-file changes, so no bot can add a
+# workflow that reads the secret, and bot-registry holds write:package and nothing
+# else. The job runs on ci-aux, which holds no cloud credential, and it names
+# none.
+
+name: images
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  # The images the app releases, from its registry entry's images: list (see the
+  # header). `app`, the default, is the one image built from Dockerfile.
+  GT_IMAGES: app
+
+jobs:
+  images:
+    runs-on: ci-aux
+    # A bound so a stuck build cannot hold the ci-aux runner. Not measured: this
+    # template has no runs yet.
+    timeout-minutes: 30
+    steps:
+      # The first step decides whether this run builds anything. A release is a
+      # protected tag, and a branch named v1.2.3 passes a name check that reads
+      # only the name, so this reads the whole ref.
+      - name: Refuse anything but a release tag
+        run: |
+          set -euo pipefail
+          if [[ ! $GITHUB_REF =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            printf 'refusing an image build outside a release tag: %s\n' "$GITHUB_REF" >&2
+            exit 1
+          fi
+          printf 'building images for %s at %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # The full history carries origin/main, which the next step reads. The
+          # build itself needs only the tag's tree. persist-credentials keeps the
+          # runner's repository token out of .git/config, where a later step could
+          # use it without naming it.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The step runs before the token is read, so a run it refuses reads no
+      # credential and pushes nothing. A tag whose commit is not on main is refused
+      # here, whatever the tag is named.
+      - name: Refuse a release tag whose commit is not on main
+        run: |
+          set -euo pipefail
+          if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+            printf 'refusing the release tag %s: this checkout has no origin/main, so its commit cannot be\n' \
+              "$GITHUB_REF_NAME" >&2
+            printf 'checked against main, and a release tag must point at a commit on main\n' >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            printf 'refusing a release tag whose commit is not on main: %s at %s\n' \
+              "$GITHUB_SHA" "$GITHUB_REF_NAME" >&2
+            printf 'a release tag must point at a commit on main, and this one is not an ancestor of origin/main\n' >&2
+            exit 1
+          fi
+          printf 'release tag %s points at %s, which is on main\n' "$GITHUB_REF_NAME" "$GITHUB_SHA"
+
+      - name: Log in to the registry
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z $REGISTRY_TOKEN ]]; then
+            printf 'REGISTRY_TOKEN is not set: the repository needs the bot-registry token as a secret\n' >&2
+            exit 1
+          fi
+          printf '%s' "$REGISTRY_TOKEN" | docker login forgejo:3000 --username bot-registry --password-stdin
+
+      - name: Build and push each image
+        run: |
+          set -euo pipefail
+          for name in $GT_IMAGES; do
+            if [[ $name == app ]]; then
+              dockerfile=Dockerfile
+            else
+              dockerfile=Dockerfile.$name
+            fi
+            if [[ ! -f $dockerfile ]]; then
+              printf 'image %s: %s is not in the checkout\n' "$name" "$dockerfile" >&2
+              exit 1
+            fi
+
+            # The bot can push only into its own namespace: the app owner's gets a 401
+            # (claude-beu.1, dv-yiuh). <app> is the repository name without its owner.
+            ref="forgejo:3000/bot-registry/${GITHUB_REPOSITORY#*/}/$name:$GITHUB_REF_NAME"
+            # GIT_SHA is the tag's commit, so the image can report it. A Dockerfile
+            # with no ARG GIT_SHA still builds.
+            docker build --file "$dockerfile" --tag "$ref" --build-arg GIT_SHA="$GITHUB_SHA" .
+            # The capture holds what docker push wrote; a failed push prints it
+            # before the step fails, so the cause is in the log.
+            pushed="$(docker push "$ref")" || {
+              status=$?
+              printf '%s\n' "$pushed"
+              exit "$status"
+            }
+            printf '%s\n' "$pushed"
+
+            digest="$(printf '%s\n' "$pushed" | sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -n 1)"
+            if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              printf 'image %s: the push did not report a sha256 digest\n' "$name" >&2
+              exit 1
+            fi
+            printf 'IMAGE %s %s %s\n' "$name" "$GITHUB_REF_NAME" "$digest"
+          done
