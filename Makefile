@@ -28,16 +28,11 @@ presubmit: check
 # Gas Town landing gate: no cloud access, no secrets.
 gate: ci-install check build test
 
-# The deploy program is its own Go module, deliberately outside the Node gate
-# (deploy/go.mod's header says why), so its checks are asked for by name:
-#
-#     make deploy-check
-#
-# The recipe is that header's own command, and it is what a bead gated on
-# `make deploy-check` is verified with by hand. It is not a prerequisite of
-# `gate`, which must not need the Go toolchain, and no workflow runs it.
+# The deploy programs are their own Go modules, outside the Node gate: their
+# checks are `make deploy-check`'s go test and go vet, not a `gate` prerequisite.
 deploy-check:
 	cd deploy && go test ./... && go vet ./...
+	cd deploy/k8s && go test ./... && go vet ./...
 
 # The integration tier, against a deployment rather than in the gate:
 #   make integration STAGING_URL=https://... [EXPECT_SHA=<commit>]
