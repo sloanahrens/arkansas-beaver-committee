@@ -140,7 +140,7 @@ jobs:
           test -f out/index.html
 
       # v3, not v4: this Forgejo does not support the v4 artifact protocol.
-      - uses: actions/upload-artifact@v3
+      - uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         with:
           name: site
           path: out
@@ -162,7 +162,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v3
+      - uses: actions/download-artifact@9bc31d5ccc31df68ecc42ccf4149144866c47d8a # v3
         with:
           name: site
           path: out
@@ -171,7 +171,7 @@ jobs:
         id: token
         run: |
           set -euo pipefail
-          out="$(scripts/release/mint_token.sh)" || {
+          out="$(release mint-token)" || {
             status=$?
             printf '%s\n' "$out"
             exit "$status"
@@ -218,7 +218,7 @@ jobs:
         id: token
         run: |
           set -euo pipefail
-          out="$(scripts/release/mint_token.sh)" || {
+          out="$(release mint-token)" || {
             status=$?
             printf '%s\n' "$out"
             exit "$status"
