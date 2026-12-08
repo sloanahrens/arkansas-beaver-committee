@@ -68,9 +68,9 @@ tiers", says where each is defined and tested.
 Deployment is done only through the devops system (see the `devops` rig's
 `docs/design.md`); agents never deploy. There is no credential in this
 repository. It carries the parts the deploy runner reads: `firebase.json`, the
-workflows in `.forgejo/workflows/`, the two release helpers in `scripts/release/`
-(`scripts/README.md`) and `deploy/`, the Pulumi program that creates the two
-Hosting sites. `docs/architecture.md`, "Workflows", says what each workflow does.
+workflows in `.forgejo/workflows/`, and `deploy/`, the Pulumi program that
+creates the two Hosting sites. `docs/architecture.md`, "Workflows", says what
+each workflow does.
 
 The Pulumi program is a Go module of its own, outside the Node gate, so
 `make deploy-check` (its `go test` and `go vet`, no credentials) is run by hand.
