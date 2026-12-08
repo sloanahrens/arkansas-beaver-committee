@@ -11,14 +11,7 @@ this note. `deploy.yml` and `staging.yml` call `mint_token.sh`, which sources
 
 The site is static files on Hosting, so the container build, push, preview,
 promote and health scripts and the two container workflows that ran them were
-removed. Re-copy and re-check the two files together when the pin moves:
-
-```sh
-git clone http://forgejo:3000/sloan/devops.git /tmp/devops-src
-git -C /tmp/devops-src checkout v0.1.7
-diff scripts/release/lib.sh /tmp/devops-src/scripts/release/lib.sh
-diff scripts/release/mint_token.sh /tmp/devops-src/scripts/release/mint_token.sh
-```
+removed.
 
 Both scripts read the app, environment, project and region from `GT_*` variables
 or flags, never from a bare `APP` or `PROJECT` in the environment, so a stray
