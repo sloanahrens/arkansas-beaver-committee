@@ -152,8 +152,8 @@ the program against a mock provider. The repository holds no cloud credential.
 
 A workflow is a YAML file under `.forgejo/workflows` that the Forgejo server
 runs on an event. The publishing commands they call come from the devops
-system, and [`scripts/README.md`](../scripts/README.md) records where the
-scripts in `scripts/release` came from.
+system; [`scripts/README.md`](../scripts/README.md) records that the
+`scripts/release` copies were removed from this tree.
 
 - [`gate.yml`](../.forgejo/workflows/gate.yml) runs `make gate` on a pushed
   `land/**` branch, the candidate branch the landing worker pushes.
