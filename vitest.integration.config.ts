@@ -18,6 +18,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/integration/**/*.test.ts"],
+    setupFiles: [fileURLToPath(new URL("./tests/support/network-setup.ts", import.meta.url))],
     // One check waits up to 15 s for a single answer, which is past vitest's
     // 5 s default, and a file that makes several requests past that again.
     testTimeout: 30_000,

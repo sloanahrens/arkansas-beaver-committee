@@ -18,6 +18,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/smoke/**/*.test.ts"],
+    setupFiles: [fileURLToPath(new URL("./tests/support/network-setup.ts", import.meta.url))],
     // One check waits up to 10 s for its answer, twice vitest's 5 s default,
     // and a file that asks eight paths past that again.
     testTimeout: 30_000,
