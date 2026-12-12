@@ -27,6 +27,8 @@ const ENTRY_NAMES = [
   "accessibility",
   "dependency-hygiene",
   "no-credentials",
+  "fail-open-branch",
+  "alarming-branch",
 ];
 
 /** The guidance text of the rubric entry with this name, or undefined. */
@@ -35,7 +37,7 @@ function guidanceOf(name: string): string | undefined {
 }
 
 describe(".om.json", () => {
-  it("keeps the six rubric entries by name, in order", () => {
+  it("keeps the eight rubric entries by name, in order", () => {
     expect(config.rubric.map((r) => r.name)).toEqual(ENTRY_NAMES);
   });
 
