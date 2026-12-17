@@ -24,6 +24,7 @@ const ENTRY_NAMES = [
   "content-integrity",
   "deploy-contract",
   "tests",
+  "test-engineering",
   "accessibility",
   "dependency-hygiene",
   "no-credentials",
@@ -37,7 +38,7 @@ function guidanceOf(name: string): string | undefined {
 }
 
 describe(".om.json", () => {
-  it("keeps the eight rubric entries by name, in order", () => {
+  it("keeps the nine rubric entries by name, in order", () => {
     expect(config.rubric.map((r) => r.name)).toEqual(ENTRY_NAMES);
   });
 
